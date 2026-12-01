@@ -51,6 +51,26 @@ def _extract_line_coords(geom) -> list[tuple[float, float]]:
     return []
 
 
+def _carica_intersezioni(gpkg_path: Path) -> pd.DataFrame:
+    """Modalita' intersezioni: solo il layer ``intersezioni`` di
+    ``priorita_intersezioni.gpkg`` (pipeline i00-i03)."""
+    if not gpkg_path.exists():
+        raise FileNotFoundError(
+            f"{gpkg_path} non trovato: eseguire prima la pipeline delle "
+            "intersezioni (run_pipeline_intersezioni)."
+        )
+    log.info("Caricamento intersezioni da %s", gpkg_path)
+    gdf = gpd.read_file(gpkg_path, layer="intersezioni")
+    wgs = gdf.to_crs("EPSG:4326")
+    gdf["lon"] = wgs.geometry.x
+    gdf["lat"] = wgs.geometry.y
+    df = pd.DataFrame(gdf.drop(columns="geometry"))
+    df["toponimo"] = df["toponimo"].fillna("")
+    df["tipo_sito"] = "intersezione"
+    log.info("Intersezioni caricate: %d", len(df))
+    return df
+
+
 def _carica_dati(gpkg_path: Path) -> pd.DataFrame:
     """Carica segmenti e intersezioni, calcola centroidi/coordinate e unisce.
 
@@ -185,12 +205,20 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     if gpkg_path is None:
         gpkg_path = _RADICE / "data" / "processed" / "priorita_finale.gpkg"
 
+    from dashboard import layouts
     from src.config import carica_config
 
-    cfg_dash = carica_config().get("dashboard", {}) or {}
+    config = carica_config()
+    cfg_dash = config.get("dashboard", {}) or {}
     mostra_pss = bool(cfg_dash.get("mostra_moduli_pss", False))
+    solo_int = cfg_dash.get("modalita", "completa") == "intersezioni"
+    layouts.SOLO_INTERSEZIONI = solo_int
 
-    df = _carica_dati(gpkg_path)
+    if solo_int:
+        df = _carica_intersezioni(
+            _RADICE / config["intersezioni"]["paths"]["priorita"])
+    else:
+        df = _carica_dati(gpkg_path)
     if mostra_pss:
         equita = _carica_equita(gpkg_path.parent)
         scenari = _carica_scenari(gpkg_path.parent)

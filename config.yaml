@@ -402,9 +402,73 @@ before_after:
   mesi_minimi_post: 12
 
 # ---------------------------------------------------------------------------
+# Analisi delle intersezioni (pipeline i00-i05)
+# ---------------------------------------------------------------------------
+# La geolocalizzazione degli incidenti 2014 - ott 2025 e' inaffidabile
+# (2023-2024: errore mediano ~200 m dall'incrocio dichiarato). Gli incidenti
+# registrati "all'intersezione" vengono quindi ricollocati sull'incrocio
+# reale tra via1 e via2, cercato sulla rete OSM completa, e assegnati
+# all'intersezione per nome e non per coordinate: definizione coerente su
+# tutti gli anni.
+intersezioni:
+  data_inizio: "2019-01-01"
+  # null = fino all'ultimo incidente disponibile.
+  data_fine: null
+  # Fino a quest'anno si usa lo storico (vecchio tracciato); dopo i file RSM.
+  anno_ultimo_storico: 2023
+  incidenti_rsm_dir: "data/raw/incidenti_rsm"
+  incidenti_rsm_glob: "*.csv"
+  rete_osm: "data/raw/osm/rete_osm_Roma.geojson"
+  # Inizio del periodo con coordinate affidabili (errore mediano ~5 m):
+  # gli incidenti da qui in poi servono anche a validare/correggere la
+  # posizione degli incroci.
+  data_inizio_coordinate_affidabili: "2025-11-01"
+  # Anni dello storico con coordinate affidabili (errore mediano ~1 m
+  # dall'incrocio dichiarato): usati SOLO come riferimento per localizzare
+  # gli incroci, non nei conteggi dell'analisi.
+  anni_coordinate_affidabili_storico: [2005, 2013]
+  # Correzioni manuali agli incroci (compilate da reports/verifica_*).
+  correzioni_manuali: "data/raw/correzioni_incroci.csv"
+  # Nodi OSM entro questo raggio vengono fusi in un'unica intersezione.
+  raggio_cluster_m: 30
+  # Vie che non condividono nodi ma passano entro questa distanza:
+  # incrocio accettato nel punto di massimo avvicinamento (validato: 80%
+  # entro 50 m dalla posizione dei dati affidabili).
+  raggio_vicinanza_m: 60
+  # Nucleo stabile: tra le posizioni affidabili di una coppia di vie
+  # (2005-2013 e da data_inizio_coordinate_affidabili) il gruppo piu'
+  # numeroso entro raggio_nucleo_m. Vale se ha almeno N incidenti e almeno
+  # quota_nucleo_min di quelli affidabili; la sua mediana e' la posizione
+  # dell'incrocio e prevale sul calcolo dai nomi.
+  min_incidenti_affidabili: 3
+  raggio_nucleo_m: 30
+  quota_nucleo_min: 0.5
+  # Raggio entro cui un incidente ricollocato viene assegnato al nodo.
+  raggio_assegnazione_m: 30
+  # Raggio piu' ampio se l'intersezione contiene entrambe le vie
+  # dell'incidente (grandi piazze: centro anche a 100 m dagli incidenti).
+  raggio_assegnazione_nomi_m: 150
+  # Raggio entro cui associare un semaforo veicolare all'intersezione.
+  raggio_semaforo_m: 30
+  # Raggio entro cui cercare gli archi TomTom per il flusso entrante.
+  raggio_tgm_m: 20
+  min_siti_per_categoria: 50
+  paths:
+    incidenti: "data/interim/incidenti_unificati.parquet"
+    riferimento_posizioni: "data/interim/posizioni_riferimento_incroci.parquet"
+    intersezioni: "data/interim/intersezioni_osm.gpkg"
+    assegnati: "data/interim/incidenti_intersezioni.parquet"
+    spf: "data/processed/spf_intersezioni.pkl"
+    priorita: "data/processed/priorita_intersezioni.gpkg"
+
+# ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
 dashboard:
+  # "intersezioni": solo i black spot alle intersezioni (pipeline i00-i03,
+  # rete OSM, incidenti ricollocati), segmenti nascosti.
+  # "completa": segmenti + intersezioni della pipeline s00-s07.
+  modalita: "intersezioni"
   # Se false la dashboard mostra solo l'identificazione dei black spot
   # (Mappa, SPF, EB, Sensitivita', Vista decisionale) e nasconde le tab
   # dei moduli PSS (Equita', Scenari, Valutazione). Mettere true per

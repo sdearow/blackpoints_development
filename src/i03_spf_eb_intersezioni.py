@@ -1,0 +1,213 @@
+"""Step i03 - SPF, Empirical Bayes e priorita' delle intersezioni.
+
+Sulle intersezioni OSM (i01) con gli incidenti assegnati per nome (i02),
+periodo ``intersezioni.data_inizio`` - ultimo incidente disponibile:
+
+1. dataset per intersezione: conteggi per gravita' e pedoni, flusso
+   entrante, classe di bracci (<=3 / 4 / 5+), categoria SPF:
+   ``semaforizzata``, ``non_sem_principale`` (strada principale o
+   secondaria), ``non_sem_locale``;
+2. SPF binomiale negativa per categoria (riusa ``calibra_nb2`` di s03).
+   Modello base: log flusso. Esteso: + log flusso^2 centrato, classi di
+   bracci, flusso imputato. L'esteso e' adottato solo se migliora l'AIC e
+   i coefficienti hanno il segno atteso (flusso > 0, bracci >= 0);
+3. diagnostica di calibrazione: O/E per decile, CURE sul flusso, Pearson;
+4. Empirical Bayes con k = alpha, EPDO, costo sociale (riusa s04);
+5. indice di priorita' e fasce (riusa s05), senza componente velocita'.
+
+Le intersezioni con 1-2 bracci (punti dove una via cambia nome) restano
+fuori dai modelli.
+
+Output: ``data/processed/priorita_intersezioni.gpkg`` (layer
+``intersezioni``), ``data/processed/spf_intersezioni.pkl``,
+``reports/diagnostica_spf_intersezioni.csv``.
+"""
+
+from __future__ import annotations
+
+import logging
+import pickle
+from typing import Any
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+
+from src.config import RADICE_PROGETTO, carica_config
+from src.s03_spf import calibra_nb2
+from src.s04_empirical_bayes import arricchisci_con_eb_epdo
+from src.s05_indice_composito import assembla_priorita, riassumi_priorita
+
+log = logging.getLogger("i03_spf_eb_intersezioni")
+
+COV_BASE = ["log_flusso"]
+COV_ESTESE = ["log_flusso", "log_flusso_sq", "bracci_4", "bracci_5p", "flusso_imputato"]
+SEGNO_ATTESO = {"log_flusso": 1, "bracci_4": 1, "bracci_5p": 1}
+
+
+def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -> gpd.GeoDataFrame:
+    ass = inc[inc["esito"] == "assegnato"].copy()
+    ass["mortale"] = ass["n_morti"] > 0
+    ass["ferito"] = (ass["n_feriti"] > 0) & ~ass["mortale"]
+    conta = ass.groupby("id_int").agg(
+        n_incidenti=("id_incidente", "size"),
+        n_mortali=("mortale", "sum"),
+        n_feriti=("ferito", "sum"),
+        n_pedoni=("coinvolge_pedoni", "sum"),
+        n_incidenti_storico=("fonte", lambda s: int((s == "storico").sum())),
+    )
+    conta["n_solo_danni"] = conta["n_incidenti"] - conta["n_mortali"] - conta["n_feriti"]
+
+    df = inter.join(conta, on="id_int")
+    for c in ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
+              "n_incidenti_storico"]:
+        df[c] = df[c].fillna(0).astype(int)
+    df["n_anni"] = n_anni
+    df["log_n_anni"] = np.log(n_anni)
+    df["log_flusso"] = np.log(df["flusso_entrante"].clip(lower=1.0))
+    df["log_flusso_sq"] = (df["log_flusso"] - df["log_flusso"].mean()) ** 2
+    df["bracci_4"] = (df["n_bracci"] == 4).astype(float)
+    df["bracci_5p"] = (df["n_bracci"] >= 5).astype(float)
+    df["flusso_imputato"] = df["flusso_imputato"].astype(float)
+    df["categoria_spf"] = np.where(
+        df["semaforizzata"], "semaforizzata",
+        np.where(df["classe_max"].isin(["principale", "secondaria"]),
+                 "non_sem_principale", "non_sem_locale"))
+    df["in_modello"] = ~df["n_bracci"].isin([1, 2])
+    return df
+
+
+def _segni_ok(coef: dict[str, float]) -> bool:
+    return all(coef[c] * s >= 0 for c, s in SEGNO_ATTESO.items() if c in coef)
+
+
+def calibra(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
+    modelli = {}
+    for cat, d in df[df["in_modello"]].groupby("categoria_spf"):
+        base = calibra_nb2(d, COV_BASE)
+        est = calibra_nb2(d, COV_ESTESE)
+        scelta, motivo = base, "base"
+        if est.get("converged") and base.get("converged"):
+            if est["aic"] < base["aic"] and _segni_ok(est["coefficienti"]):
+                scelta, motivo = est, "esteso (AIC migliore, segni coerenti)"
+            elif est["aic"] < base["aic"]:
+                motivo = "base (esteso con segni incoerenti)"
+        coef = {k: round(v, 3) for k, v in scelta["coefficienti"].items()}
+        log.info("  %-20s n=%5d O=%6d  %s  alpha=%.3f  coef=%s", cat, len(d),
+                 int(d["n_incidenti"].sum()), motivo, scelta["alpha"], coef)
+        scelta["categoria"] = cat
+        scelta["motivo"] = motivo
+        modelli[cat] = scelta
+    return modelli
+
+
+def predici(df: pd.DataFrame, modelli: dict[str, dict[str, Any]]) -> pd.DataFrame:
+    import statsmodels.api as sm
+    df = df.copy()
+    df["E_i"] = np.nan
+    df["k_spf"] = np.nan
+    for cat, m in modelli.items():
+        mask = df["in_modello"] & (df["categoria_spf"] == cat)
+        X = sm.add_constant(df.loc[mask, m["nomi_covariate"]].to_numpy(float), has_constant="add")
+        df.loc[mask, "E_i"] = m["modello"].predict(X, offset=df.loc[mask, "log_n_anni"].to_numpy(float))
+        df.loc[mask, "k_spf"] = m["k"]
+    return df
+
+
+def diagnostica(df: pd.DataFrame) -> pd.DataFrame:
+    righe = []
+    for cat, d in df[df["in_modello"]].groupby("categoria_spf"):
+        O, E, a = d["n_incidenti"].to_numpy(float), d["E_i"].to_numpy(float), d["k_spf"].iloc[0]
+        r = O - E
+        pearson = float(np.sum(r ** 2 / (E + a * E ** 2)) / (len(d) - 1))
+        dec = pd.qcut(d["E_i"], 10, labels=False, duplicates="drop")
+        oe = d.groupby(dec).apply(lambda g: g["n_incidenti"].sum() / g["E_i"].sum())
+        o = np.argsort(d["log_flusso"].to_numpy(), kind="stable")
+        c = np.cumsum(r[o])
+        s2 = np.cumsum(r[o] ** 2)
+        fuori = float(np.mean(np.abs(c) > 2 * np.sqrt(s2 * (1 - s2 / s2[-1]))))
+        p0_oss = float((O == 0).mean())
+        p0_att = float(np.mean((1 + a * E) ** (-1 / a)))
+        righe.append({"categoria": cat, "n_siti": len(d), "O_tot": int(O.sum()),
+                      "E_tot": round(float(E.sum()), 1), "alpha": round(float(a), 3),
+                      "pearson_df": round(pearson, 2), "P0_osservata": round(p0_oss, 3),
+                      "P0_attesa": round(p0_att, 3), "CURE_flusso_fuori_bande": round(fuori, 3),
+                      "OE_decili": " ".join(f"{v:.2f}" for v in oe.values)})
+        log.info("  %-20s Pearson/df=%.2f  P(0) %.2f vs %.2f  CURE fuori=%.0f%%  O/E decili: %s",
+                 cat, pearson, p0_oss, p0_att, 100 * fuori, righe[-1]["OE_decili"])
+    return pd.DataFrame(righe)
+
+
+def fasce_su_eccesso(pr: pd.DataFrame) -> pd.Series:
+    """Monitoraggio = nessun eccesso EPDO; i siti con eccesso positivo sono
+    divisi in quartili di ICP (bassa / media / alta / altissima).
+
+    Sostituisce le fasce a percentili fissi di s05, che con molti siti a
+    pari ICP (eccesso nullo) lasciavano vuote alcune fasce."""
+    out = pd.Series("monitoraggio", index=pr.index, dtype=object)
+    pos = pr["excess_EPDO_i"] > 0
+    if pos.sum() >= 4:
+        q = pd.qcut(pr.loc[pos, "ICP"].rank(method="first"), 4,
+                    labels=["bassa", "media", "alta", "altissima"])
+        out.loc[pos] = q.astype(str)
+    return out
+
+
+def main(config: dict[str, Any]) -> None:
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    cfg = config["intersezioni"]
+    inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni"])
+    inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
+    inizio = pd.Timestamp(cfg["data_inizio"])
+    fine = pd.Timestamp(cfg["data_fine"]) if cfg.get("data_fine") else inc["data"].max()
+    n_anni = ((fine - inizio).days + 1) / 365.25
+    log.info("Periodo %s -> %s (%.2f anni)", inizio.date(), fine.date(), n_anni)
+
+    df = prepara_dataset(inter, inc, n_anni)
+    log.info("Intersezioni: %d (nei modelli %d); incidenti assegnati: %d (nei modelli %d)",
+             len(df), int(df["in_modello"].sum()), int(df["n_incidenti"].sum()),
+             int(df.loc[df["in_modello"], "n_incidenti"].sum()))
+    log.info("Categorie: %s", df[df["in_modello"]]["categoria_spf"].value_counts().to_dict())
+
+    log.info("=== Calibrazione SPF ===")
+    modelli = calibra(df)
+    df = predici(df, modelli)
+    log.info("=== Diagnostica ===")
+    diag = diagnostica(df)
+
+    df = arricchisci_con_eb_epdo(df, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
+    # Costo sociale dell'eccesso riportato all'anno (periodo di n_anni).
+    df["costo_sociale_eccesso_eur_anno"] = df["costo_sociale_eccesso_eur"] / n_anni
+    sub = df[df["in_modello"]]
+    log.info("EB: O=%d E=%.1f EB=%.1f | siti con eccesso positivo: %d | excess_EPDO p99=%.1f max=%.1f",
+             int(sub["n_incidenti"].sum()), sub["E_i"].sum(), sub["EB_i"].sum(),
+             int((sub["excess_i"] > 0).sum()), sub["excess_EPDO_i"].quantile(.99),
+             sub["excess_EPDO_i"].max())
+
+    ic = config["indice_composito"]
+    df["D"] = 0.0
+    pr = assembla_priorita(df[df["in_modello"]], "intersezione", ic["pesi"],
+                           config["classificazione"]["soglie_percentili"],
+                           float(ic["percentile_min"]), float(ic["percentile_max"]))
+    pr["fascia_priorita"] = fasce_su_eccesso(pr)
+    log.info("Priorita': %s", riassumi_priorita(pr))
+
+    pr = pr.rename(columns={"categoria_spf": "spf_categoria", "semaforizzata": "is_semaforizzata"})
+    pr["toponimo"] = pr["toponimi"].str.replace(" | ", " / ", regex=False)
+    pr["id_nodo"] = pr["id_int"]
+    out = RADICE_PROGETTO / cfg["paths"]["priorita"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        out.unlink()
+    gpd.GeoDataFrame(pr, geometry="geometry", crs=inter.crs).to_file(
+        out, driver="GPKG", layer="intersezioni")
+    with open(RADICE_PROGETTO / cfg["paths"]["spf"], "wb") as fh:
+        pickle.dump({c: {k: v for k, v in m.items() if k != "predetti"} for c, m in modelli.items()}, fh)
+    rep = RADICE_PROGETTO / "reports" / "diagnostica_spf_intersezioni.csv"
+    diag.to_csv(rep, index=False)
+    log.info("Salvati %s, %s", out, rep)
+
+
+if __name__ == "__main__":
+    main(carica_config())

@@ -22,6 +22,20 @@ COLORI_FASCE = {
 
 ORDINE_FASCE = ["monitoraggio", "bassa", "media", "alta", "altissima"]
 
+# Impostato da app.crea_app in base a config dashboard.modalita: con True i
+# controlli relativi ai segmenti restano nel layout (i callback li usano)
+# ma nascosti, e i selettori di tipo sito sono fissati su "intersezione".
+SOLO_INTERSEZIONI = False
+
+
+def _se_segmenti(stile: dict) -> dict:
+    """Stile di un elemento che ha senso solo se ci sono i segmenti."""
+    return {**stile, "display": "none"} if SOLO_INTERSEZIONI else stile
+
+
+def _tipo_default() -> str:
+    return "intersezione" if SOLO_INTERSEZIONI else "segmento"
+
 STILE_CARD = {
     "backgroundColor": "#1e1e2e",
     "borderRadius": "8px",
@@ -75,12 +89,13 @@ def _pannello_filtri() -> html.Div:
                             {"label": " Segmenti", "value": "segmento"},
                             {"label": " Intersezioni", "value": "intersezione"},
                         ],
-                        value=["segmento", "intersezione"],
+                        value=(["intersezione"] if SOLO_INTERSEZIONI
+                               else ["segmento", "intersezione"]),
                         labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
-                style=STILE_CARD,
+                style=_se_segmenti(STILE_CARD),
             ),
             html.Div(
                 [
@@ -113,7 +128,7 @@ def _pannello_filtri() -> html.Div:
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
-                style=STILE_CARD,
+                style=_se_segmenti(STILE_CARD),
             ),
             html.Div(
                 [
@@ -137,9 +152,10 @@ def _pannello_filtri() -> html.Div:
                             {"label": " ICP", "value": "ICP"},
                             {"label": " N. incidenti", "value": "n_incidenti"},
                             {"label": " Eccesso EPDO", "value": "excess_EPDO_i"},
+                        ] + ([] if SOLO_INTERSEZIONI else [
                             {"label": " KSI/km", "value": "ksi_km"},
                             {"label": " Hotspot NKDE", "value": "nkde_max"},
-                        ],
+                        ]),
                         value="ICP",
                         labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
@@ -252,13 +268,13 @@ def tab_spf() -> html.Div:
                                     {"label": " Segmenti", "value": "segmento"},
                                     {"label": " Intersezioni", "value": "intersezione"},
                                 ],
-                                value="segmento",
+                                value=_tipo_default(),
                                 labelStyle={"display": "inline-block", "color": "#cdd6f4",
                                             "fontSize": "13px", "marginRight": "16px"},
                                 inputStyle={"marginRight": "6px"},
                             ),
                         ],
-                        style={**STILE_CARD, "display": "inline-block"},
+                        style=_se_segmenti({**STILE_CARD, "display": "inline-block"}),
                     ),
                     html.Div(
                         [
@@ -338,13 +354,13 @@ def tab_eb() -> html.Div:
                             {"label": " Segmenti", "value": "segmento"},
                             {"label": " Intersezioni", "value": "intersezione"},
                         ],
-                        value="segmento",
+                        value=_tipo_default(),
                         labelStyle={"display": "inline-block", "color": "#cdd6f4",
                                     "fontSize": "13px", "marginRight": "16px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
-                style=STILE_CARD,
+                style=_se_segmenti(STILE_CARD),
             ),
             html.Div(
                 [
@@ -439,14 +455,14 @@ def tab_sensitivita() -> html.Div:
                 [
                     html.P("Filtri", style=STILE_TITOLO_CARD),
                     html.Label("Categoria stradale (segmenti)",
-                               style={"color": "#cdd6f4", "fontSize": "12px",
-                                      "fontWeight": "600"}),
+                               style=_se_segmenti({"color": "#cdd6f4", "fontSize": "12px",
+                                                   "fontWeight": "600"})),
                     dcc.Dropdown(
                         id="sens-filtro-categoria",
                         placeholder="Tutte le categorie",
                         multi=True,
-                        style={"backgroundColor": "#313244", "color": "#cdd6f4",
-                               "marginBottom": "12px", "marginTop": "4px"},
+                        style=_se_segmenti({"backgroundColor": "#313244", "color": "#cdd6f4",
+                                            "marginBottom": "12px", "marginTop": "4px"}),
                     ),
                     html.Label("Tipo intersezione",
                                style={"color": "#cdd6f4", "fontSize": "12px",
@@ -473,7 +489,7 @@ def tab_sensitivita() -> html.Div:
                            style=STILE_TITOLO_CARD),
                     html.Div(id="sens-rank-seg-default"),
                 ],
-                style=STILE_CARD,
+                style=_se_segmenti(STILE_CARD),
             ),
             html.Div(
                 [
@@ -497,7 +513,8 @@ def tab_sensitivita() -> html.Div:
                     _slider_peso("peso-A", "A — Eccesso EB-EPDO", 1.00),
                     _slider_peso("peso-B", "B — Severita'", 0.00),
                     _slider_peso("peso-C", "C — Vulnerabilita' pedoni", 0.00),
-                    _slider_peso("peso-D", "D — Dispersione velocita'", 0.00),
+                    html.Div(_slider_peso("peso-D", "D — Dispersione velocita'", 0.00),
+                             style=_se_segmenti({})),
                     html.Div(id="pesi-normalizzati",
                              style={"color": "#a6adc8", "fontSize": "12px",
                                     "marginTop": "8px"}),
@@ -506,7 +523,8 @@ def tab_sensitivita() -> html.Div:
                             html.Span("Spearman rho vs default — ",
                                       style={"color": "#a6adc8", "fontSize": "12px"}),
                             html.Span(id="sens-rho-seg",
-                                      style={"fontSize": "12px", "fontWeight": "700"}),
+                                      style=_se_segmenti({"fontSize": "12px",
+                                                          "fontWeight": "700"})),
                             html.Span(id="sens-rho-int",
                                       style={"fontSize": "12px", "fontWeight": "700",
                                              "marginLeft": "12px"}),
@@ -522,7 +540,7 @@ def tab_sensitivita() -> html.Div:
                            style=STILE_TITOLO_CARD),
                     html.Div(id="sens-rank-seg-nuovo"),
                 ],
-                style=STILE_CARD,
+                style=_se_segmenti(STILE_CARD),
             ),
             html.Div(
                 [
