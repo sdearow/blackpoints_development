@@ -402,6 +402,16 @@ before_after:
   mesi_minimi_post: 12
 
 # ---------------------------------------------------------------------------
+# Dashboard
+# ---------------------------------------------------------------------------
+dashboard:
+  # Se false la dashboard mostra solo l'identificazione dei black spot
+  # (Mappa, SPF, EB, Sensitivita', Vista decisionale) e nasconde le tab
+  # dei moduli PSS (Equita', Scenari, Valutazione). Mettere true per
+  # riattivarle quando i dati di interventi e date saranno consolidati.
+  mostra_moduli_pss: false
+
+# ---------------------------------------------------------------------------
 # Correzioni empiriche ai dati sorgente
 # ---------------------------------------------------------------------------
 correzioni:

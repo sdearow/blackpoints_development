@@ -25,7 +25,7 @@ rapidfuzz>=3.0
 pulp>=2.7
 
 # --- Statistica spaziale (modulo Equita', WP2) ---
-libpysal>=4.9
+libpysal>=4.8
 esda>=2.5
 mapclassify>=2.6
 

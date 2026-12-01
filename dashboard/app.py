@@ -185,17 +185,27 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     if gpkg_path is None:
         gpkg_path = _RADICE / "data" / "processed" / "priorita_finale.gpkg"
 
+    from src.config import carica_config
+
+    cfg_dash = carica_config().get("dashboard", {}) or {}
+    mostra_pss = bool(cfg_dash.get("mostra_moduli_pss", False))
+
     df = _carica_dati(gpkg_path)
-    equita = _carica_equita(gpkg_path.parent)
-    scenari = _carica_scenari(gpkg_path.parent)
-    valutazioni = _carica_valutazioni(gpkg_path.parent)
+    if mostra_pss:
+        equita = _carica_equita(gpkg_path.parent)
+        scenari = _carica_scenari(gpkg_path.parent)
+        valutazioni = _carica_valutazioni(gpkg_path.parent)
+    else:
+        log.info("Moduli PSS (equita', scenari, valutazione) nascosti "
+                 "(config: dashboard.mostra_moduli_pss = false)")
+        equita = scenari = valutazioni = None
 
     app = Dash(
         __name__,
         title="Black Point Roma",
         suppress_callback_exceptions=True,
     )
-    app.layout = costruisci_layout()
+    app.layout = costruisci_layout(mostra_moduli_pss=mostra_pss)
     registra_callbacks(app, df, equita=equita, scenari=scenari,
                        valutazioni=valutazioni)
     return app

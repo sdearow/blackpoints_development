@@ -624,11 +624,25 @@ def tab_decisionale() -> html.Div:
 # Layout principale
 # =====================================================================
 
-def costruisci_layout() -> html.Div:
+def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
+    """Layout principale.
+
+    ``mostra_moduli_pss``: se True aggiunge le tab dei moduli PSS
+    (Equita', Scenari, Valutazione). Default False: la dashboard mostra
+    solo l'identificazione dei black spot (config ``dashboard``).
+    """
     tab_style = {"color": "#6c7086", "backgroundColor": "#181825",
                  "border": "none", "padding": "6px 16px"}
     tab_selected = {"color": "#cdd6f4", "backgroundColor": "#313244",
                     "border": "none", "padding": "6px 16px"}
+    tab_pss = [
+        dcc.Tab(label="Equita'", value="equita",
+                style=tab_style, selected_style=tab_selected),
+        dcc.Tab(label="Scenari", value="scenari",
+                style=tab_style, selected_style=tab_selected),
+        dcc.Tab(label="Valutazione", value="valutazione",
+                style=tab_style, selected_style=tab_selected),
+    ] if mostra_moduli_pss else []
     return html.Div(
         [
             html.Div(
@@ -655,12 +669,7 @@ def costruisci_layout() -> html.Div:
                                         style=tab_style, selected_style=tab_selected),
                                 dcc.Tab(label="Sensitivita' pesi", value="sensitivita",
                                         style=tab_style, selected_style=tab_selected),
-                                dcc.Tab(label="Equita'", value="equita",
-                                        style=tab_style, selected_style=tab_selected),
-                                dcc.Tab(label="Scenari", value="scenari",
-                                        style=tab_style, selected_style=tab_selected),
-                                dcc.Tab(label="Valutazione", value="valutazione",
-                                        style=tab_style, selected_style=tab_selected),
+                                *tab_pss,
                                 dcc.Tab(label="Vista decisionale", value="decisionale",
                                         style=tab_style, selected_style=tab_selected),
                             ],
