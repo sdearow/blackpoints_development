@@ -448,6 +448,9 @@ intersezioni:
   # Raggio piu' ampio se l'intersezione contiene entrambe le vie
   # dell'incidente (grandi piazze: centro anche a 100 m dagli incidenti).
   raggio_assegnazione_nomi_m: 150
+  # Raggio per le posizioni affidabili (nucleo stabile, correzioni manuali)
+  # quando nessuna intersezione vicina contiene entrambe le vie.
+  raggio_assegnazione_affidabile_m: 100
   # Raggio entro cui associare un semaforo veicolare all'intersezione.
   raggio_semaforo_m: 30
   # Raggio entro cui cercare gli archi TomTom per il flusso entrante.

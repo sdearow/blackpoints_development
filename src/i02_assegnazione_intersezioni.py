@@ -50,7 +50,7 @@ from src.utils.incroci import IndiceIncroci, chiave
 
 log = logging.getLogger("i02_assegnazione_intersezioni")
 
-EVIDENTI = {"nome", "denominazione", "parole", "compatto", "suffisso"}
+EVIDENTI = {"nome", "denominazione", "parole", "compatto", "suffisso", "simile"}
 
 
 def _coppia(v1: pd.Series, v2: pd.Series):
@@ -189,11 +189,18 @@ def applica_correzioni(inc: pd.DataFrame, percorso, crs: str) -> pd.DataFrame:
     return inc
 
 
+METODI_POSIZIONE_AFFIDABILE = {"nucleo_stabile", "correzione_manuale"}
+
+
 def assegna(inc: pd.DataFrame, inter: gpd.GeoDataFrame, idx: IndiceIncroci,
-            raggio: float, raggio_nomi: float) -> pd.DataFrame:
+            raggio: float, raggio_nomi: float, raggio_affidabile: float) -> pd.DataFrame:
     """Intersezione che contiene entrambe le vie entro ``raggio_nomi`` (largo:
     nelle grandi piazze il centro dell'intersezione dista dal punto degli
-    incidenti anche 100 m), altrimenti la piu' vicina entro ``raggio``."""
+    incidenti anche 100 m), altrimenti la piu' vicina entro ``raggio``, o
+    entro ``raggio_affidabile`` se la posizione viene da un nucleo stabile o
+    da una correzione manuale (es. Piazzale Numa Pompilio / Terme di
+    Caracalla: gli incidenti affidabili cadono sul nodo Terme di Caracalla /
+    Largo Cavalieri di Colombo, che OSM nomina diversamente)."""
     xy = np.c_[inter.geometry.x, inter.geometry.y]
     albero = cKDTree(xy)
     chiavi_int = [set(c.split("|")) for c in inter["chiavi"]]
@@ -214,7 +221,8 @@ def assegna(inc: pd.DataFrame, inter: gpd.GeoDataFrame, idx: IndiceIncroci,
                     scelto = (j, d)
         if scelto is None:
             d, j = albero.query((r.x_ric, r.y_ric))
-            if d <= raggio:
+            limite = raggio_affidabile if r.metodo in METODI_POSIZIONE_AFFIDABILE else raggio
+            if d <= limite:
                 scelto = (j, float(d))
         id_out.append(ids[scelto[0]] if scelto else pd.NA)
         d_out.append(scelto[1] if scelto else np.nan)
@@ -259,7 +267,8 @@ def main(config: dict[str, Any]) -> None:
 
     inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni"])
     inc = assegna(inc, inter, idx, float(cfg["raggio_assegnazione_m"]),
-                  float(cfg["raggio_assegnazione_nomi_m"]))
+                  float(cfg["raggio_assegnazione_nomi_m"]),
+                  float(cfg["raggio_assegnazione_affidabile_m"]))
     inc["esito"] = np.where(inc["id_int"].notna(), "assegnato",
                             np.where(inc["x_ric"].notna(), "nessuna_intersezione_vicina",
                                      "non_ricollocato"))

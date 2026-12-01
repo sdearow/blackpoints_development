@@ -61,7 +61,9 @@ for _n, _o in enumerate(_ORDINALI, start=1):
     NUMERI[_o[:-1] + "a"] = str(_n)
 # Numeri romani fino a XXXIX (solo I, V, X, L: evita "di", "mi", ...).
 ROMANI = re.compile(r"^(?=[ivxl]{2,}$)(xl|l?x{0,3})(ix|iv|v?i{0,3})$")
-LIVELLI = ["nome", "denominazione", "parole", "compatto", "suffisso"]
+LIVELLI = ["nome", "denominazione", "parole", "compatto", "suffisso", "simile"]
+SOGLIA_SIMILE = 90   # similarita' minima (0-100) per il livello "simile"
+MARGINE_SIMILE = 4   # distacco minimo dal secondo nome piu' simile
 RAGGIO_VICINANZA_M = 30.0
 RAGGIO_CLUSTER_M = 150.0
 
@@ -150,6 +152,7 @@ class IndiceIncroci:
                 self.nodi_xy[nid] = (p[0], p[1])
                 self.nodi_per_chiave[k].add(nid)
         self.chiavi = set(self.geom_per_chiave)
+        self._denominazioni = list(self.per_livello["denominazione"])
         self._unioni = {}
         self._cache = {}
         self._cache_nomi = {}
@@ -194,6 +197,14 @@ class IndiceIncroci:
                 cand = [c for c in self.chiavi if c.startswith(k)]
                 if len(cand) == 1:
                     return {cand[0]}, "suffisso"
+        # Refusi e varianti di scrittura ("Via Lazzaro Spalanzani"): nome
+        # di rete piu' simile, solo se molto simile e nettamente il migliore.
+        if denom and len(denom) >= 6:
+            from rapidfuzz import fuzz, process
+            scelte = process.extract(denom, self._denominazioni, scorer=fuzz.ratio, limit=2)
+            if scelte and scelte[0][1] >= SOGLIA_SIMILE and (
+                    len(scelte) == 1 or scelte[0][1] - scelte[1][1] >= MARGINE_SIMILE):
+                return set(self.per_livello["denominazione"][scelte[0][0]]), "simile"
         return set(), "assente"
 
     def _unione(self, chiavi):
