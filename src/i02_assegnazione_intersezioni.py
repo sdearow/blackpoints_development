@@ -119,6 +119,30 @@ def posizione_nucleo_stabile(punti: pd.DataFrame, min_n: int, raggio: float,
     return out
 
 
+def nuclei_sulle_vie(nuclei: pd.DataFrame, idx: IndiceIncroci, dist_max: float) -> pd.DataFrame:
+    """Tiene i nuclei entro ``dist_max`` da entrambe le vie dichiarate.
+
+    Anche nei periodi affidabili il vecchio geocodificatore usava a volte un
+    punto di riferimento fisso, ripetuto per decine di incidenti (es. 45
+    incidenti "Via Tuscolana / Via Rocca di Papa" del 2005-2013 sulla stessa
+    coordinata, a 15 km dall'incrocio e lontana da ogni strada). Un nucleo
+    lontano dalle due vie non e' una posizione reale."""
+    tieni = []
+    for va, vb in nuclei.index:
+        c1, _ = idx.risolvi_nome(va)
+        c2, _ = idx.risolvi_nome(vb)
+        if not c1 or not c2:
+            tieni.append(False)
+            continue
+        p = gpd.points_from_xy([nuclei.at[(va, vb), "xa"]], [nuclei.at[(va, vb), "ya"]])[0]
+        tieni.append(idx._unione(c1).distance(p) <= dist_max
+                     and idx._unione(c2).distance(p) <= dist_max)
+    tieni = np.array(tieni, dtype=bool)
+    log.info("Nuclei stabili scartati perche' lontani dalle vie dichiarate: %d su %d",
+             int((~tieni).sum()), len(tieni))
+    return nuclei[tieni]
+
+
 def confronta_periodi(punti: pd.DataFrame, min_n: int, raggio: float,
                       quota_min: float) -> None:
     """Coerenza tra il nucleo 2005-2013 e quello recente, dove ci sono entrambi."""
@@ -231,6 +255,74 @@ def assegna(inc: pd.DataFrame, inter: gpd.GeoDataFrame, idx: IndiceIncroci,
     return inc
 
 
+def crea_intersezioni_da_dati(inc: pd.DataFrame, inter: gpd.GeoDataFrame,
+                              osm: gpd.GeoDataFrame, config: dict[str, Any]) -> gpd.GeoDataFrame:
+    """Intersezioni mancanti in OSM, dove si concentrano incidenti affidabili.
+
+    Coppie di vie con posizione affidabile (nucleo stabile o correzione
+    manuale) ma nessuna intersezione OSM entro il raggio di assegnazione
+    (buchi della rete, es. Via Tuscolana / Via Rocca di Papa): si crea
+    un'intersezione nella posizione mediana, con gli stessi attributi di
+    quelle OSM (bracci, semaforo, flusso). Le nuove intersezioni esistono
+    solo perche' hanno incidenti: sono poche e marcate ``origine =
+    dati_incidenti``.
+    """
+    from src.i01_intersezioni_osm import RANGO_CLASSE, calcola_attributi
+
+    cfg = config["intersezioni"]
+    cand = inc[(inc["esito"] == "nessuna_intersezione_vicina")
+               & inc["metodo"].isin(METODI_POSIZIONE_AFFIDABILE)]
+    if cand.empty:
+        return inter.assign(origine=inter.get("origine", "osm"))
+    pos = cand.groupby(["va", "vb"]).agg(
+        x=("x_ric", "median"), y=("y_ric", "median"),
+        nome1=("via1", lambda s: s.mode().iloc[0]), nome2=("via2", lambda s: s.mode().iloc[0]),
+    ).reset_index()
+    nome_rango = {v: k for k, v in RANGO_CLASSE.items()}
+    # Classe di ciascuna via nel suo insieme (Via Tuscolana = principale).
+    rango_via = osm.groupby("chiave")["rango"].max()
+    righe = []
+    for r in pos.itertuples():
+        ranghi = [int(rango_via.get(k, RANGO_CLASSE["locale"])) for k in (r.va, r.vb)]
+        rmax, rmin = max(ranghi), min(ranghi)
+        righe.append({"chiavi": "|".join(sorted({r.va, r.vb})),
+                      "toponimi": " | ".join(sorted({r.nome1, r.nome2})),
+                      "n_vie": 2, "rango_max": rmax, "rango_min": rmin,
+                      "classe_max": nome_rango[rmax], "classe_min": nome_rango[rmin],
+                      "x": r.x, "y": r.y})
+    nuove = gpd.GeoDataFrame(pd.DataFrame(righe), crs=inter.crs,
+                             geometry=gpd.points_from_xy([r["x"] for r in righe],
+                                                         [r["y"] for r in righe]))
+    nuove = nuove.drop(columns=["x", "y"])
+    nuove.insert(0, "id_int", np.arange(len(nuove)) + int(inter["id_int"].max()) + 1)
+    nuove["origine"] = "dati_incidenti"
+    base = inter.assign(origine=inter["origine"] if "origine" in inter else "osm")
+    tutte = pd.concat([base, nuove], ignore_index=True)
+    tutte = gpd.GeoDataFrame(tutte, geometry="geometry", crs=inter.crs)
+    # Attributi ricalcolati su tutte: l'imputazione del flusso usa le
+    # mediane per classe di strada dell'insieme completo.
+    tutte = calcola_attributi(tutte, osm, config)
+    log.info("Intersezioni create dai dati (buchi della rete OSM): %d", len(nuove))
+    return tutte
+
+
+def escludi_altri_enti(inc: pd.DataFrame, osm: gpd.GeoDataFrame, config: dict[str, Any]) -> pd.DataFrame:
+    """Incidenti non assegnati su GRA, autostrade, svincoli e complanari:
+    strade di altri enti, fuori dall'analisi come i segmenti (s03). Le
+    consolari (nomi che iniziano con "via") restano: dentro il GRA sono di
+    Roma Capitale."""
+    from src.i01_intersezioni_osm import vie_altri_enti
+
+    chiavi, _ = vie_altri_enti(
+        osm, RADICE_PROGETTO / config["paths"]["raw"]["strade_extraurbane_altri_enti"],
+        config["crs"]["metrico"])
+    autostrade = {k for k in chiavi if not k.startswith("via ")}
+    m = (inc["esito"] != "assegnato") & (inc["va"].isin(autostrade) | inc["vb"].isin(autostrade))
+    inc.loc[m, "esito"] = "escluso_altri_enti"
+    log.info("Incidenti non assegnati su GRA/autostrade esclusi: %d", int(m.sum()))
+    return inc
+
+
 def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -257,6 +349,7 @@ def main(config: dict[str, Any]) -> None:
            float(cfg["quota_nucleo_min"]))
     confronta_periodi(punti, *par)
     affidabili = posizione_nucleo_stabile(punti, *par)
+    affidabili = nuclei_sulle_vie(affidabili, idx, float(cfg["distanza_nucleo_vie_m"]))
     log.info("Coppie di vie: %d; con nucleo stabile di posizioni affidabili: %d "
              "(punti di riferimento: %d dal 2005-2013, %d recenti)", len(coppie),
              len(affidabili), int((punti["periodo"] == "storico").sum()),
@@ -272,6 +365,23 @@ def main(config: dict[str, Any]) -> None:
     inc["esito"] = np.where(inc["id_int"].notna(), "assegnato",
                             np.where(inc["x_ric"].notna(), "nessuna_intersezione_vicina",
                                      "non_ricollocato"))
+    inc = escludi_altri_enti(inc, osm, config)
+
+    # Buchi della rete OSM: intersezioni create dove si concentrano gli
+    # incidenti affidabili, poi seconda assegnazione su tutte.
+    inter = crea_intersezioni_da_dati(inc, inter, osm, config)
+    da_rifare = inc["esito"] == "nessuna_intersezione_vicina"
+    if da_rifare.any():
+        sub = assegna(inc.loc[da_rifare].copy(), inter, idx, float(cfg["raggio_assegnazione_m"]),
+                      float(cfg["raggio_assegnazione_nomi_m"]),
+                      float(cfg["raggio_assegnazione_affidabile_m"]))
+        inc.loc[da_rifare, "id_int"] = sub["id_int"].to_numpy()
+        inc.loc[da_rifare, "dist_intersezione_m"] = sub["dist_intersezione_m"].to_numpy()
+        inc.loc[da_rifare & inc["id_int"].notna(), "esito"] = "assegnato"
+    out_int = RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"]
+    if out_int.exists():
+        out_int.unlink()
+    inter.to_file(out_int, driver="GPKG", layer="intersezioni")
 
     tot = len(inc)
     log.info("Metodo di ricollocazione: %s",

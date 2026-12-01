@@ -234,6 +234,88 @@ def flusso_tomtom(centri: gpd.GeoSeries, rete: gpd.GeoDataFrame, raggio: float):
     return flussi, n_archi
 
 
+def vie_altri_enti(osm: gpd.GeoDataFrame, percorso, crs: str,
+                   buffer_m: float = 30.0, quota_min: float = 0.5):
+    """Vie OSM delle strade di altri enti (GRA, autostrade, tratti ANAS delle
+    consolari fuori GRA) e la loro area (buffer del file
+    Strade_Extraurbane_Altri_Enti).
+
+    Sono di altri enti: (a) le vie nominate nel file (es. Via Salaria,
+    Grande Raccordo Anulare); (b) le autostrade OSM (motorway e relative rampe;
+    le superstrade solo se nominate nel file) con almeno ``quota_min`` della
+    lunghezza dentro l'area (es. "Strada dei Parchi" = A24, "Diramazione
+    Roma Nord"). Un criterio solo spaziale includerebbe le strade locali che
+    corrono accanto al GRA. Restituisce (chiavi, area)."""
+    import re
+    ae = gpd.read_file(percorso).to_crs(crs)
+    area = ae.geometry.buffer(buffer_m).union_all()
+    nomi_file = set()
+    for col in ("Nome", "nome", "denominazione", "Toponomast"):
+        if col in ae.columns:
+            for n in ae[col].dropna().astype(str):
+                k = chiave(re.sub(r"\(.*?\)", "", n))
+                if k:
+                    nomi_file.add(k)
+    veloci = osm[osm["highway"].isin(["motorway", "motorway_link"])]
+    lung = veloci.geometry.length
+    dentro = veloci.geometry.intersection(area).length
+    per_via = pd.DataFrame({"chiave": veloci["chiave"], "lung": lung, "dentro": dentro}) \
+        .groupby("chiave")[["lung", "dentro"]].sum()
+    chiavi_veloci = set(per_via.index[(per_via["dentro"] / per_via["lung"].clip(lower=1)) >= quota_min])
+    return (nomi_file & set(osm["chiave"])) | chiavi_veloci, area
+
+
+def calcola_attributi(gdf: gpd.GeoDataFrame, osm: gpd.GeoDataFrame,
+                      config: dict[str, Any]) -> gpd.GeoDataFrame:
+    """Bracci, semafori, flusso entrante (con imputazione) e flag delle
+    strade di altri enti. Usata sia per le intersezioni OSM (i01) sia per
+    quelle create dai dati in i02."""
+    cfg = config["intersezioni"]
+    crs = config["crs"]["metrico"]
+    gdf = gdf.copy()
+    gdf["n_bracci"] = conta_bracci(gdf.geometry, osm)
+
+    # Semafori veicolari del catasto (s01).
+    sem = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["semafori_prep"])
+    sem = sem[sem.get("is_veicolare", True).fillna(False).astype(bool)].to_crs(crs)
+    j = gpd.sjoin_nearest(sem[["geometry"]], gdf[["id_int", "geometry"]],
+                          max_distance=float(cfg["raggio_semaforo_m"]), distance_col="d")
+    n_sem = j.groupby("id_int").size()
+    gdf["n_semafori"] = gdf["id_int"].map(n_sem).fillna(0).astype(int)
+    gdf["semaforizzata"] = gdf["n_semafori"] > 0
+    log.info("Semafori veicolari associati: %d su %d -> %d intersezioni semaforizzate",
+             len(j), len(sem), int(gdf["semaforizzata"].sum()))
+
+    # Flusso entrante da TomTom, con imputazione dove manca.
+    rete = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["rete_tomtom_prep"],
+                         columns=["tgm"]).to_crs(crs)
+    flussi, n_archi = flusso_tomtom(gdf.geometry, rete, float(cfg["raggio_tgm_m"]))
+    gdf["n_archi_tomtom"] = n_archi
+    gdf["flusso_entrante"] = flussi
+    gdf["flusso_imputato"] = ~np.isfinite(gdf["flusso_entrante"]) | (gdf["flusso_entrante"] <= 0)
+    oss = gdf[~gdf["flusso_imputato"]]
+    med_coppia = oss.groupby(["classe_max", "classe_min"])["flusso_entrante"].median()
+    med_max = oss.groupby("classe_max")["flusso_entrante"].median()
+    imp = gdf.loc[gdf["flusso_imputato"]]
+    valori = [med_coppia.get((a, b), med_max.get(a, oss["flusso_entrante"].median()))
+              for a, b in zip(imp["classe_max"], imp["classe_min"])]
+    gdf.loc[gdf["flusso_imputato"], "flusso_entrante"] = valori
+    log.info("Flusso entrante: osservato da TomTom %d, imputato %d (%.0f%%)",
+             int((~gdf["flusso_imputato"]).sum()), int(gdf["flusso_imputato"].sum()),
+             100 * gdf["flusso_imputato"].mean())
+
+    # Strade di altri enti: intersezione vicina (30 m) a una di esse e che
+    # la contiene tra le sue vie. Escluse dai modelli (i03), come i segmenti.
+    chiavi_ae, area = vie_altri_enti(
+        osm, RADICE_PROGETTO / config["paths"]["raw"]["strade_extraurbane_altri_enti"], crs)
+    vicine = gdf.geometry.within(area)
+    con_via = gdf["chiavi"].apply(lambda c: bool(set(c.split("|")) & chiavi_ae))
+    gdf["altri_enti"] = vicine & con_via
+    log.info("Vie OSM di altri enti: %d; intersezioni su strade di altri enti: %d",
+             len(chiavi_ae), int(gdf["altri_enti"].sum()))
+    return gdf
+
+
 def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -273,36 +355,8 @@ def main(config: dict[str, Any]) -> None:
     gdf.insert(0, "id_int", np.arange(1, len(gdf) + 1))
     log.info("Intersezioni (dopo fusione entro %s m): %d", cfg["raggio_cluster_m"], len(gdf))
 
-    gdf["n_bracci"] = conta_bracci(gdf.geometry, osm)
-
-    # Semafori veicolari del catasto (s01).
-    sem = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["semafori_prep"])
-    sem = sem[sem.get("is_veicolare", True).fillna(False).astype(bool)].to_crs(crs)
-    j = gpd.sjoin_nearest(sem[["geometry"]], gdf[["id_int", "geometry"]],
-                          max_distance=float(cfg["raggio_semaforo_m"]), distance_col="d")
-    n_sem = j.groupby("id_int").size()
-    gdf["n_semafori"] = gdf["id_int"].map(n_sem).fillna(0).astype(int)
-    gdf["semaforizzata"] = gdf["n_semafori"] > 0
-    log.info("Semafori veicolari associati: %d su %d -> %d intersezioni semaforizzate",
-             len(j), len(sem), int(gdf["semaforizzata"].sum()))
-
-    # Flusso entrante da TomTom, con imputazione dove manca.
-    rete = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["rete_tomtom_prep"],
-                         columns=["tgm"]).to_crs(crs)
-    flussi, n_archi = flusso_tomtom(gdf.geometry, rete, float(cfg["raggio_tgm_m"]))
-    gdf["n_archi_tomtom"] = n_archi
-    gdf["flusso_entrante"] = flussi
-    gdf["flusso_imputato"] = ~np.isfinite(gdf["flusso_entrante"]) | (gdf["flusso_entrante"] <= 0)
-    oss = gdf[~gdf["flusso_imputato"]]
-    med_coppia = oss.groupby(["classe_max", "classe_min"])["flusso_entrante"].median()
-    med_max = oss.groupby("classe_max")["flusso_entrante"].median()
-    imp = gdf.loc[gdf["flusso_imputato"]]
-    valori = [med_coppia.get((a, b), med_max.get(a, oss["flusso_entrante"].median()))
-              for a, b in zip(imp["classe_max"], imp["classe_min"])]
-    gdf.loc[gdf["flusso_imputato"], "flusso_entrante"] = valori
-    log.info("Flusso entrante: osservato da TomTom %d, imputato %d (%.0f%%)",
-             int((~gdf["flusso_imputato"]).sum()), int(gdf["flusso_imputato"].sum()),
-             100 * gdf["flusso_imputato"].mean())
+    gdf["origine"] = "osm"
+    gdf = calcola_attributi(gdf, osm, config)
     log.info("Per classe della strada principale: %s",
              gdf["classe_max"].value_counts().to_dict())
     log.info("Bracci: %s", gdf["n_bracci"].clip(upper=8).value_counts().sort_index().to_dict())

@@ -443,6 +443,9 @@ intersezioni:
   min_incidenti_affidabili: 3
   raggio_nucleo_m: 30
   quota_nucleo_min: 0.5
+  # Il nucleo vale solo se cade entro questa distanza da entrambe le vie
+  # dichiarate (scarta i punti di riferimento fissi del geocodificatore).
+  distanza_nucleo_vie_m: 50
   # Raggio entro cui un incidente ricollocato viene assegnato al nodo.
   raggio_assegnazione_m: 30
   # Raggio piu' ampio se l'intersezione contiene entrambe le vie
@@ -460,6 +463,8 @@ intersezioni:
     incidenti: "data/interim/incidenti_unificati.parquet"
     riferimento_posizioni: "data/interim/posizioni_riferimento_incroci.parquet"
     intersezioni: "data/interim/intersezioni_osm.gpkg"
+    # OSM + intersezioni create dai dati (i02): usate da i03.
+    intersezioni_finali: "data/interim/intersezioni_finali.gpkg"
     assegnati: "data/interim/incidenti_intersezioni.parquet"
     spf: "data/processed/spf_intersezioni.pkl"
     priorita: "data/processed/priorita_intersezioni.gpkg"

@@ -73,7 +73,9 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -
         df["semaforizzata"], "semaforizzata",
         np.where(df["classe_max"].isin(["principale", "secondaria"]),
                  "non_sem_principale", "non_sem_locale"))
-    df["in_modello"] = ~df["n_bracci"].isin([1, 2])
+    # Fuori dai modelli: punti dove una via cambia nome (1-2 bracci) e
+    # intersezioni su strade di altri enti (GRA, autostrade, tratti ANAS).
+    df["in_modello"] = ~df["n_bracci"].isin([1, 2]) & ~df["altri_enti"].astype(bool)
     return df
 
 
@@ -157,7 +159,7 @@ def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = config["intersezioni"]
-    inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni"])
+    inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"])
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
     inizio = pd.Timestamp(cfg["data_inizio"])
     fine = pd.Timestamp(cfg["data_fine"]) if cfg.get("data_fine") else inc["data"].max()
