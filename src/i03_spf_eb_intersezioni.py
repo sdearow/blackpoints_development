@@ -243,6 +243,7 @@ def fasce_su_eccesso(pr: pd.DataFrame) -> pd.Series:
 
 
 PREFISSI_PIAZZA = ("piazza", "piazzale", "piazzetta", "largo")
+DIAMETRO_MAX_INCROCIO_M = 150.0
 SOMMATE = ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
            "n_incidenti_storico", "n_fermate_tpl"]
 
@@ -295,11 +296,44 @@ def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float,
     dim = lab.map(lab.value_counts())
     gi = coo_matrix((np.ones(len(r_inc)), (r_inc, c_inc)), shape=(n, n))
     _, lab_inc = connected_components(gi, directed=False)
-    return lab.where(dim > 1), pd.Series(lab_inc, index=df.index)
+    # Vie parallele che si incrociano piu' volte formano catene: un incrocio
+    # e' diviso dove la distanza media tra i nodi supera DIAMETRO_MAX_INCROCIO_M.
+    from scipy.cluster.hierarchy import fcluster, linkage
+    lab_inc = pd.Series(lab_inc, index=df.index).astype(str)
+    for u, idx in lab_inc.groupby(lab_inc).groups.items():
+        if len(idx) > 2:
+            xy = np.c_[df.loc[idx].geometry.x, df.loc[idx].geometry.y]
+            sub = fcluster(linkage(xy, "average"), DIAMETRO_MAX_INCROCIO_M, "distance")
+            lab_inc.loc[idx] = [f"{u}_{k}" for k in sub]
+    return lab.where(dim > 1), lab_inc
+
+
+def dividi_gruppi_ampi(df: gpd.GeoDataFrame, diametro_max_m: float) -> pd.Series:
+    """Il legame singolo concatena piazze vicine in siti troppo ampi (fino a
+    450 m). Ogni gruppo e' diviso con legame completo in sotto-siti di
+    diametro <= ``diametro_max_m``, misurato tra i centri degli incroci: i
+    nodi dello stesso incrocio (colonna ``incrocio``, stesse due vie) restano
+    sempre insieme. I nodi rimasti soli tornano singoli."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    out = pd.Series(np.nan, index=df.index)
+    nuovo = 0
+    for _, g in df[df["gruppo_piazza"].notna()].groupby("gruppo_piazza"):
+        unita = g.groupby("incrocio")
+        centri = unita.apply(lambda u: (u.geometry.x.mean(), u.geometry.y.mean()))
+        xy = np.array(centri.tolist())
+        lab_u = (fcluster(linkage(xy, "complete"), diametro_max_m, "distance")
+                 if len(xy) > 1 else np.array([1]))
+        lab = g["incrocio"].map(dict(zip(centri.index, lab_u)))
+        for l in np.unique(lab_u):
+            idx = g.index[lab == l]
+            if len(idx) > 1:
+                out.loc[idx] = nuovo
+                nuovo += 1
+    return out
 
 
 def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
-                   raggio_stesse_vie_m: float = 100.0) -> gpd.GeoDataFrame:
+                   raggio_stesse_vie_m: float = 100.0, diametro_max_m: float = 80.0) -> gpd.GeoDataFrame:
     """Un sito per piazza o per incrocio spezzato in piu' nodi. Osservati
     sommati; atteso = somma, sugli incroci distinti del sito, dell'atteso
     del nodo principale di ciascun incrocio (i nodi dello stesso incrocio
@@ -311,6 +345,7 @@ def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
     I nodi isolati restano siti a se'. Colonne aggiunte: ``n_nodi``, ``id_nodi``."""
     df = df.copy()
     df["gruppo_piazza"], df["incrocio"] = gruppi_piazze(df, raggio_m, raggio_stesse_vie_m)
+    df["gruppo_piazza"] = dividi_gruppi_ampi(df, diametro_max_m)
     singoli = df[df["gruppo_piazza"].isna() & df["in_modello"].astype(bool)].copy()
     singoli["n_nodi"] = 1
     singoli["id_nodi"] = singoli["id_int"].astype(str)
@@ -395,7 +430,8 @@ def main(config: dict[str, Any]) -> None:
     # Layer "siti": nodi della stessa piazza uniti (lista, dashboard, i05).
     raggio = float(cfg.get("raggio_piazza_m", 150))
     siti = aggrega_piazze(gpd.GeoDataFrame(df[~df["altri_enti"].astype(bool)], geometry="geometry", crs=inter.crs),
-                          raggio, float(cfg.get("raggio_stesse_vie_m", 100)))
+                          raggio, float(cfg.get("raggio_stesse_vie_m", 100)),
+                          float(cfg.get("diametro_max_sito_m", 80)))
     siti = arricchisci_con_eb_epdo(siti, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
     siti["costo_sociale_eccesso_eur_anno"] = siti["costo_sociale_eccesso_eur"] / n_anni
     siti = priorita(siti)

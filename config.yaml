@@ -448,6 +448,8 @@ intersezioni:
   raggio_piazza_m: 150
   # i03: nodi delle stesse due vie entro questa distanza uniti (carreggiate separate).
   raggio_stesse_vie_m: 100
+  # i03: diametro massimo di un sito (i gruppi piu' ampi sono divisi).
+  diametro_max_sito_m: 80
   # i03: semaforizzata anche con semaforo entro 100 m se >= 40% degli incidenti
   # (almeno 5) e' dichiarato a intersezione semaforizzata.
   raggio_semaforo_esteso_m: 100
