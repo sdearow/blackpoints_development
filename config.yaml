@@ -444,6 +444,13 @@ intersezioni:
   n_verifica: 200
   # i03: nodi della stessa piazza/largo entro questa distanza uniti in un sito.
   raggio_piazza_m: 150
+  # i03: nodi delle stesse due vie entro questa distanza uniti (carreggiate separate).
+  raggio_stesse_vie_m: 100
+  # i03: semaforizzata anche con semaforo entro 100 m se >= 40% degli incidenti
+  # (almeno 5) e' dichiarato a intersezione semaforizzata.
+  raggio_semaforo_esteso_m: 100
+  quota_semaforo_dichiarato: 0.4
+  min_incidenti_semaforo: 5
   # Nodi OSM entro questo raggio vengono fusi in un'unica intersezione.
   raggio_cluster_m: 30
   # Vie che non condividono nodi ma passano entro questa distanza:

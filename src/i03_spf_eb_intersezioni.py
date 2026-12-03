@@ -68,7 +68,33 @@ COV_ESTESE = COV_ESTESE + COV_ZONA
 MIN_SITI_VARIABILE = 20
 
 
-def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -> gpd.GeoDataFrame:
+def semafori_da_incidenti(df: gpd.GeoDataFrame, config: dict[str, Any]) -> gpd.GeoDataFrame:
+    """Incroci grandi con i semafori del catasto oltre i 30 m di i01 (linee
+    d'arresto su carreggiate separate): semaforizzati se un semaforo
+    veicolare e' entro ``raggio_semaforo_esteso_m`` e almeno
+    ``quota_semaforo_dichiarato`` degli incidenti (minimo
+    ``min_incidenti_semaforo``) e' dichiarato a intersezione semaforizzata.
+    Negli incroci semaforizzati del catasto la quota tipica e' 0,56; in
+    quelli non semaforizzati 0 (mediana). Colonna ``semaforo_da_incidenti``."""
+    from scipy.spatial import cKDTree
+    cfg = config["intersezioni"]
+    sem = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["semafori_prep"])
+    sem = sem[sem.get("is_veicolare", True).fillna(False).astype(bool)].to_crs(df.crs)
+    d, _ = cKDTree(np.c_[sem.geometry.x, sem.geometry.y]).query(np.c_[df.geometry.x, df.geometry.y])
+    df["dist_semaforo_m"] = d
+    nuovo = (~df["semaforizzata"].astype(bool)
+             & (d <= float(cfg.get("raggio_semaforo_esteso_m", 100)))
+             & (df["n_incidenti"] >= int(cfg.get("min_incidenti_semaforo", 5)))
+             & (df["quota_sem_dichiarata"].fillna(0) >= float(cfg.get("quota_semaforo_dichiarato", 0.4))))
+    df["semaforo_da_incidenti"] = nuovo
+    df["semaforizzata"] = df["semaforizzata"].astype(bool) | nuovo
+    log.info("Semaforizzate aggiunte (semaforo entro %s m + incidenti dichiarati semaforizzati): %d",
+             cfg.get("raggio_semaforo_esteso_m", 100), int(nuovo.sum()))
+    return df
+
+
+def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float,
+                    config: dict[str, Any]) -> gpd.GeoDataFrame:
     ass = inc[inc["esito"] == "assegnato"].copy()
     ass["mortale"] = ass["n_morti"] > 0
     ass["ferito"] = (ass["n_feriti"] > 0) & ~ass["mortale"]
@@ -81,10 +107,12 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -
     )
     conta["n_solo_danni"] = conta["n_incidenti"] - conta["n_mortali"] - conta["n_feriti"]
 
+    conta["quota_sem_dichiarata"] = ass.groupby("id_int")["semaforizzata_dichiarata"].mean()
     df = inter.join(conta, on="id_int")
     for c in ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
               "n_incidenti_storico"]:
         df[c] = df[c].fillna(0).astype(int)
+    df = semafori_da_incidenti(df, config)
     df["n_anni"] = n_anni
     df["log_n_anni"] = np.log(n_anni)
     df["log_flusso"] = np.log(df["flusso_entrante"].clip(lower=1.0))
@@ -217,7 +245,8 @@ SOMMATE = ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
            "n_incidenti_storico", "n_fermate_tpl", "flusso_entrante"]
 
 
-def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> pd.Series:
+def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float,
+                  raggio_stesse_vie_m: float = 100.0) -> pd.Series:
     """Nodi della stessa piazza (o largo) entro ``raggio_m`` l'uno dall'altro
     (legame singolo), uniti anche tra piazze diverse che condividono un nodo.
     Restituisce l'id del gruppo per i nodi con almeno un compagno, NaN per
@@ -243,6 +272,15 @@ def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> pd.Series:
         for a, b in cKDTree(xy).query_pairs(raggio_m):
             righe.append(pos[ids[a]])
             colonne.append(pos[ids[b]])
+    # Incroci tra le stesse due vie spezzati in piu' nodi (carreggiate
+    # separate, svincoli a raso): es. Prenestina / Togliatti, dove un nodo
+    # prende gli incidenti e quello a 90 m il traffico e il semaforo.
+    xy_all = np.c_[df.geometry.x, df.geometry.y]
+    chiavi = [set(str(c).split("|")) for c in df["chiavi"]]
+    for a, b in cKDTree(xy_all).query_pairs(raggio_stesse_vie_m):
+        if len(chiavi[a] & chiavi[b]) >= 2:
+            righe.append(a)
+            colonne.append(b)
     n = len(df)
     g = coo_matrix((np.ones(len(righe)), (righe, colonne)), shape=(n, n))
     _, lab = connected_components(g, directed=False)
@@ -251,13 +289,14 @@ def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> pd.Series:
     return lab.where(dim > 1)
 
 
-def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> gpd.GeoDataFrame:
+def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
+                   raggio_stesse_vie_m: float = 100.0) -> gpd.GeoDataFrame:
     """Un sito per piazza: osservati e attesi sommati, alpha del sito
     ricavato dalla varianza della somma (sum alpha_i E_i^2 / (sum E_i)^2),
     attributi descrittivi dal nodo con piu' incidenti attesi. I nodi isolati
     restano siti a se'. Colonne aggiunte: ``n_nodi``, ``id_nodi``."""
     df = df.copy()
-    df["gruppo_piazza"] = gruppi_piazze(df, raggio_m)
+    df["gruppo_piazza"] = gruppi_piazze(df, raggio_m, raggio_stesse_vie_m)
     singoli = df[df["gruppo_piazza"].isna()].copy()
     singoli["n_nodi"] = 1
     singoli["id_nodi"] = singoli["id_int"].astype(str)
@@ -299,7 +338,7 @@ def main(config: dict[str, Any]) -> None:
     n_anni = ((fine - inizio).days + 1) / 365.25
     log.info("Periodo %s -> %s (%.2f anni)", inizio.date(), fine.date(), n_anni)
 
-    df = prepara_dataset(inter, inc, n_anni)
+    df = prepara_dataset(inter, inc, n_anni, config)
     log.info("Intersezioni: %d (nei modelli %d); incidenti assegnati: %d (nei modelli %d)",
              len(df), int(df["in_modello"].sum()), int(df["n_incidenti"].sum()),
              int(df.loc[df["in_modello"], "n_incidenti"].sum()))
@@ -338,12 +377,13 @@ def main(config: dict[str, Any]) -> None:
     log.info("Priorita' per nodo: %s", riassumi_priorita(pr))
     # Layer "siti": nodi della stessa piazza uniti (lista, dashboard, i05).
     raggio = float(cfg.get("raggio_piazza_m", 150))
-    siti = aggrega_piazze(gpd.GeoDataFrame(df[df["in_modello"]], geometry="geometry", crs=inter.crs), raggio)
+    siti = aggrega_piazze(gpd.GeoDataFrame(df[df["in_modello"]], geometry="geometry", crs=inter.crs),
+                          raggio, float(cfg.get("raggio_stesse_vie_m", 100)))
     siti = arricchisci_con_eb_epdo(siti, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
     siti["costo_sociale_eccesso_eur_anno"] = siti["costo_sociale_eccesso_eur"] / n_anni
     siti = priorita(siti)
     piazze = siti[siti["n_nodi"] > 1]
-    log.info("Piazze unite: %d siti da %d nodi (entro %.0f m); siti totali %d. Primi 200: %d piazze",
+    log.info("Nodi uniti (piazze, stesse vie): %d siti da %d nodi (entro %.0f m); siti totali %d. Primi 200: %d piazze",
              len(piazze), int(piazze["n_nodi"].sum()), raggio, len(siti),
              int((siti.nlargest(200, "ICP")["n_nodi"] > 1).sum()))
     out = RADICE_PROGETTO / cfg["paths"]["priorita"]
