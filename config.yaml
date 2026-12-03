@@ -442,6 +442,8 @@ intersezioni:
   interventi: "data/raw/interventi_incroci.csv"
   # Step i05: quanti incroci verificare (per indice di priorita').
   n_verifica: 200
+  # i03: nodi della stessa piazza/largo entro questa distanza uniti in un sito.
+  raggio_piazza_m: 150
   # Nodi OSM entro questo raggio vengono fusi in un'unica intersezione.
   raggio_cluster_m: 30
   # Vie che non condividono nodi ma passano entro questa distanza:

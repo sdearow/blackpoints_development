@@ -27,6 +27,7 @@ Output: ``data/processed/priorita_intersezioni.gpkg`` (layer
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 import pickle
 from typing import Any
 
@@ -211,6 +212,82 @@ def fasce_su_eccesso(pr: pd.DataFrame) -> pd.Series:
     return out
 
 
+PREFISSI_PIAZZA = ("piazza", "piazzale", "piazzetta", "largo")
+SOMMATE = ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
+           "n_incidenti_storico", "n_fermate_tpl", "flusso_entrante"]
+
+
+def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> pd.Series:
+    """Nodi della stessa piazza (o largo) entro ``raggio_m`` l'uno dall'altro
+    (legame singolo), uniti anche tra piazze diverse che condividono un nodo.
+    Restituisce l'id del gruppo per i nodi con almeno un compagno, NaN per
+    gli altri. Le grandi piazze e i piazzali (es. Piazzale 25 Marzo 1957 sulla
+    Colombo) sono spezzati da OSM in piu' incroci: separati, i loro incidenti
+    si dividono e nessun nodo emerge, anche se la piazza nel suo insieme e'
+    un punto nero."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    pos = {i: k for k, i in enumerate(df.index)}
+    righe, colonne = [], []
+    membri = defaultdict(list)
+    for i, t in zip(df.index, df["toponimi"]):
+        for n in str(t).split(" | "):
+            if n.split(" ")[0].lower() in PREFISSI_PIAZZA:
+                membri[n].append(i)
+    for nome, ids in membri.items():
+        if len(ids) < 2:
+            continue
+        xy = np.c_[df.loc[ids].geometry.x, df.loc[ids].geometry.y]
+        for a, b in cKDTree(xy).query_pairs(raggio_m):
+            righe.append(pos[ids[a]])
+            colonne.append(pos[ids[b]])
+    n = len(df)
+    g = coo_matrix((np.ones(len(righe)), (righe, colonne)), shape=(n, n))
+    _, lab = connected_components(g, directed=False)
+    lab = pd.Series(lab, index=df.index)
+    dim = lab.map(lab.value_counts())
+    return lab.where(dim > 1)
+
+
+def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float) -> gpd.GeoDataFrame:
+    """Un sito per piazza: osservati e attesi sommati, alpha del sito
+    ricavato dalla varianza della somma (sum alpha_i E_i^2 / (sum E_i)^2),
+    attributi descrittivi dal nodo con piu' incidenti attesi. I nodi isolati
+    restano siti a se'. Colonne aggiunte: ``n_nodi``, ``id_nodi``."""
+    df = df.copy()
+    df["gruppo_piazza"] = gruppi_piazze(df, raggio_m)
+    singoli = df[df["gruppo_piazza"].isna()].copy()
+    singoli["n_nodi"] = 1
+    singoli["id_nodi"] = singoli["id_int"].astype(str)
+    righe = []
+    nuovo_id = int(df["id_int"].max()) + 1
+    for _, g in df[df["gruppo_piazza"].notna()].groupby("gruppo_piazza"):
+        princ = g.loc[g["E_i"].idxmax()].copy()
+        for c in SOMMATE:
+            if c in g:
+                princ[c] = g[c].sum()
+        E = g["E_i"].to_numpy(float)
+        princ["E_i"] = E.sum()
+        princ["k_spf"] = float(np.sum(g["k_spf"].to_numpy(float) * E ** 2) / E.sum() ** 2)
+        nomi = sorted({n for t in g["toponimi"] for n in str(t).split(" | ")})
+        princ["toponimi"] = " | ".join(nomi)
+        princ["chiavi"] = "|".join(sorted({k for t in g["chiavi"] for k in str(t).split("|")}))
+        princ["semaforizzata"] = bool(g["semaforizzata"].any())
+        princ["n_semafori"] = int(g["n_semafori"].sum())
+        princ["rotatoria"] = float(g["rotatoria"].max())
+        princ["geometry"] = g.geometry.union_all().centroid
+        princ["n_nodi"] = len(g)
+        princ["id_nodi"] = "|".join(str(i) for i in g["id_int"])
+        princ["id_int"] = nuovo_id
+        nuovo_id += 1
+        righe.append(princ)
+    agg = gpd.GeoDataFrame(righe, geometry="geometry", crs=df.crs)
+    out = pd.concat([singoli, agg], ignore_index=True).drop(columns="gruppo_piazza")
+    return gpd.GeoDataFrame(out, geometry="geometry", crs=df.crs)
+
+
 def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -245,21 +322,38 @@ def main(config: dict[str, Any]) -> None:
 
     ic = config["indice_composito"]
     df["D"] = 0.0
-    pr = assembla_priorita(df[df["in_modello"]], "intersezione", ic["pesi"],
-                           config["classificazione"]["soglie_percentili"],
-                           float(ic["percentile_min"]), float(ic["percentile_max"]))
-    pr["fascia_priorita"] = fasce_su_eccesso(pr)
-    log.info("Priorita': %s", riassumi_priorita(pr))
 
-    pr = pr.rename(columns={"categoria_spf": "spf_categoria", "semaforizzata": "is_semaforizzata"})
-    pr["toponimo"] = pr["toponimi"].str.replace(" | ", " / ", regex=False)
-    pr["id_nodo"] = pr["id_int"]
+    def priorita(d: pd.DataFrame) -> pd.DataFrame:
+        p = assembla_priorita(d, "intersezione", ic["pesi"],
+                              config["classificazione"]["soglie_percentili"],
+                              float(ic["percentile_min"]), float(ic["percentile_max"]))
+        p["fascia_priorita"] = fasce_su_eccesso(p)
+        p = p.rename(columns={"categoria_spf": "spf_categoria", "semaforizzata": "is_semaforizzata"})
+        p["toponimo"] = p["toponimi"].str.replace(" | ", " / ", regex=False)
+        p["id_nodo"] = p["id_int"]
+        return p
+
+    # Layer "intersezioni": un record per nodo (calibrazione, i04).
+    pr = priorita(df[df["in_modello"]])
+    log.info("Priorita' per nodo: %s", riassumi_priorita(pr))
+    # Layer "siti": nodi della stessa piazza uniti (lista, dashboard, i05).
+    raggio = float(cfg.get("raggio_piazza_m", 150))
+    siti = aggrega_piazze(gpd.GeoDataFrame(df[df["in_modello"]], geometry="geometry", crs=inter.crs), raggio)
+    siti = arricchisci_con_eb_epdo(siti, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
+    siti["costo_sociale_eccesso_eur_anno"] = siti["costo_sociale_eccesso_eur"] / n_anni
+    siti = priorita(siti)
+    piazze = siti[siti["n_nodi"] > 1]
+    log.info("Piazze unite: %d siti da %d nodi (entro %.0f m); siti totali %d. Primi 200: %d piazze",
+             len(piazze), int(piazze["n_nodi"].sum()), raggio, len(siti),
+             int((siti.nlargest(200, "ICP")["n_nodi"] > 1).sum()))
     out = RADICE_PROGETTO / cfg["paths"]["priorita"]
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():
         out.unlink()
     gpd.GeoDataFrame(pr, geometry="geometry", crs=inter.crs).to_file(
         out, driver="GPKG", layer="intersezioni")
+    gpd.GeoDataFrame(siti, geometry="geometry", crs=inter.crs).to_file(
+        out, driver="GPKG", layer="siti")
     with open(RADICE_PROGETTO / cfg["paths"]["spf"], "wb") as fh:
         pickle.dump({c: {k: v for k, v in m.items() if k != "predetti"} for c, m in modelli.items()}, fh)
     rep = RADICE_PROGETTO / "reports" / "diagnostica_spf_intersezioni.csv"

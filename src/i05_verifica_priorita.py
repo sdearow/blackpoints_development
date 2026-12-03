@@ -74,19 +74,23 @@ def andamento(inc: pd.DataFrame, ids: pd.Series, taglio: pd.Timestamp,
 
 
 def controlli_posizione(pr: gpd.GeoDataFrame, inc: pd.DataFrame,
-                        tutte: gpd.GeoDataFrame, trend: pd.DataFrame) -> pd.DataFrame:
+                        tutte: gpd.GeoDataFrame, trend: pd.DataFrame,
+                        nodi_sito: dict[int, set[int]]) -> pd.DataFrame:
+    """``inc`` ha ``id_int`` = sito e ``xn``/``yn`` = nodo a cui l'incidente e'
+    stato assegnato (per una piazza unita, uno dei suoi nodi)."""
     righe = []
     xy = dict(zip(pr["id_int"], zip(pr.geometry.x, pr.geometry.y)))
     chiavi_int = tutte.set_index("id_int")["chiavi"].str.split("|").apply(set)
     for idi, g in inc.groupby("id_int"):
         x0, y0 = xy[idi]
         n = len(g)
+        propri = nodi_sito.get(idi, {idi})
         coppie = g.groupby(["va", "vb"]).size().sort_values(ascending=False)
         (va, vb), n_coppia = coppie.index[0], int(coppie.iloc[0])
         aff = g[g["coord_affidabili"].fillna(False).astype(bool)]
-        d_aff = np.hypot(aff["x"] - x0, aff["y"] - y0)
+        d_aff = np.hypot(aff["x"] - aff["xn"], aff["y"] - aff["yn"])
         # Altri incroci (insieme completo) che contengono entrambe le vie.
-        altri = [j for j, ks in chiavi_int.items() if j != idi and va in ks and vb in ks]
+        altri = [j for j, ks in chiavi_int.items() if j not in propri and va in ks and vb in ks]
         if altri:
             pts = tutte.set_index("id_int").loc[altri].geometry
             d_altri = float(np.min(np.hypot(pts.x - x0, pts.y - y0)))
@@ -131,7 +135,8 @@ def controlli_posizione(pr: gpd.GeoDataFrame, inc: pd.DataFrame,
     return c
 
 
-def collega_interventi(path, tutte: gpd.GeoDataFrame, config: dict[str, Any]) -> pd.DataFrame:
+def collega_interventi(path, tutte: gpd.GeoDataFrame, config: dict[str, Any],
+                       conteggi: dict[int, int]) -> pd.DataFrame:
     from src.i01_intersezioni_osm import carica_osm
     from src.utils.incroci import IndiceIncroci
 
@@ -140,11 +145,23 @@ def collega_interventi(path, tutte: gpd.GeoDataFrame, config: dict[str, Any]) ->
     osm = carica_osm(RADICE_PROGETTO / cfg["rete_osm"], config["crs"]["metrico"])
     idx = IndiceIncroci(osm, col_nome="nome", tutti_i_vertici=True)
     albero_xy = np.c_[tutte.geometry.x, tutte.geometry.y]
+    chiavi = dict(zip(tutte["id_int"], tutte["chiavi"].astype(str).str.split("|").apply(set)))
     righe = []
     for r in iv.itertuples():
         vie = [v for v in (r.via_a, r.via_b, r.via_c) if v]
         out = {"id_intervento": r.id, "vie": " / ".join(vie), "data_fine_lavori": r.data_fine_lavori,
                "stato": r.stato, "municipio": r.municipio, "nota": r.nota}
+        lat, lon = getattr(r, "lat", ""), getattr(r, "lon", "")
+        if lat and lon:
+            p = gpd.GeoSeries(gpd.points_from_xy([float(lon)], [float(lat)]), crs="EPSG:4326").to_crs(tutte.crs).iloc[0]
+            d = np.hypot(albero_xy[:, 0] - p.x, albero_xy[:, 1] - p.y)
+            j = int(np.argmin(d))
+            if d[j] <= RAGGIO_INTERVENTO_M:
+                out.update(id_int=int(tutte["id_int"].iloc[j]), esito=f"collegato da coordinate ({d[j]:.0f} m)")
+            else:
+                out.update(id_int=np.nan, esito=f"nessuna intersezione entro 60 m dalle coordinate ({d[j]:.0f} m)")
+            righe.append(out)
+            continue
         if len(vie) < 2:
             out.update(id_int=np.nan, esito="non e' un incrocio (indirizzo con civico)")
             righe.append(out)
@@ -163,33 +180,36 @@ def collega_interventi(path, tutte: gpd.GeoDataFrame, config: dict[str, Any]) ->
             out.update(id_int=np.nan, esito=f"non collegato ({livello})")
             righe.append(out)
             continue
-        if len(pts) > 1 and len(vie) > 2:
-            # Terza via: il punto piu' vicino a essa.
-            c3, _ = idx.risolvi_nome(vie[2])
-            if c3:
-                g3 = idx._unione(c3)
-                from shapely.geometry import Point
-                pts = sorted(pts, key=lambda p: g3.distance(Point(p)))[:1]
-        cand = []
+        # Candidati: intersezioni entro 60 m da ogni punto d'incrocio e quelle
+        # che contengono entrambe le vie (vie che si incrociano piu' volte,
+        # carreggiate separate). Con una terza via si tengono quelle che la
+        # contengono; tra i rimasti si sceglie il nodo con piu' incidenti.
+        c1, _ = idx.risolvi_nome(vie[0])
+        c2, _ = idx.risolvi_nome(vie[1])
+        cand = set()
         for p in pts:
             d = np.hypot(albero_xy[:, 0] - p[0], albero_xy[:, 1] - p[1])
-            j = int(np.argmin(d))
-            if d[j] <= RAGGIO_INTERVENTO_M:
-                cand.append((d[j], int(tutte["id_int"].iloc[j])))
+            cand |= set(tutte["id_int"].to_numpy()[d <= RAGGIO_INTERVENTO_M].tolist())
+        cand |= {i for i, ks in chiavi.items() if ks & c1 and ks & c2}
+        if len(vie) > 2 and cand:
+            c3, _ = idx.risolvi_nome(vie[2])
+            con3 = {i for i in cand if chiavi[i] & c3}
+            if con3:
+                cand = con3
         if not cand:
             out.update(id_int=np.nan, esito="nessuna intersezione entro 60 m")
-        elif len({c[1] for c in cand}) > 1:
-            out.update(id_int=min(cand)[1],
-                       esito=f"le vie si incrociano in {len(pts)} punti: scelto il primo, da controllare")
         else:
-            out.update(id_int=cand[0][1], esito=f"collegato ({livello})")
+            scelto = max(cand, key=lambda i: conteggi.get(i, 0))
+            nota = (f"; {len(cand)} incroci con queste vie: scelto quello con piu' incidenti"
+                    if len(cand) > 1 else "")
+            out.update(id_int=int(scelto), esito=f"collegato ({livello}){nota}")
         righe.append(out)
     return pd.DataFrame(righe)
 
 
 LEGENDA = [
-    ("rango_ICP", "posizione per indice di priorita' (i03)"),
-    ("rango_eccesso_EPDO", "posizione per eccesso EPDO atteso"),
+    ("rango", "posizione per eccesso EPDO (l'ICP vale 100 per circa 200 siti e non li ordina)"),
+    ("n_nodi, id_nodi", "nodi OSM del sito: piu' di uno per le piazze e i piazzali spezzati in piu' incroci (uniti entro 150 m)"),
     ("n_incidenti, inc_<anno>", "incidenti all'intersezione assegnati, totale e per anno (2026 fino all'ultimo dato)"),
     ("E_i, EB_i, excess_i", "attesi dal modello, stima Empirical Bayes, eccesso (EB - E) sull'intero periodo"),
     ("peso_modello", "w = 1/(1 + alpha E): quota della stima EB che viene dal modello; il resto viene dagli incidenti osservati"),
@@ -210,16 +230,29 @@ def main(config: dict[str, Any]) -> None:
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = config["intersezioni"]
     n_top = int(cfg.get("n_verifica", 200))
-    pr = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["priorita"])
+    # Siti: piazze con piu' nodi unite (i03, layer "siti").
+    pr = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["priorita"], layer="siti")
     tutte = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"])
+    nodo_sito, nodi_sito = {}, {}
+    for s, nodi in zip(pr["id_int"], pr["id_nodi"].astype(str)):
+        ns = {int(n) for n in nodi.split("|")}
+        nodi_sito[s] = ns
+        for n in ns:
+            nodo_sito[n] = s
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
-    inc = inc[(inc["esito"] == "assegnato") & inc["id_int"].isin(pr["id_int"])]
+    inc = inc[(inc["esito"] == "assegnato") & inc["id_int"].isin(nodo_sito)].copy()
+    xy_nodo = tutte.set_index("id_int").geometry
+    inc["xn"] = inc["id_int"].map(xy_nodo.x)
+    inc["yn"] = inc["id_int"].map(xy_nodo.y)
+    inc["id_nodo"] = inc["id_int"]
+    inc["id_int"] = inc["id_int"].map(nodo_sito)
     inizio = pd.Timestamp(cfg["data_inizio"])
     fine = inc["data"].max()
 
-    pr = pr.sort_values("ICP", ascending=False, kind="stable").reset_index(drop=True)
-    pr["rango_ICP"] = np.arange(1, len(pr) + 1)
-    pr["rango_eccesso_EPDO"] = pr["excess_EPDO_i"].rank(ascending=False, method="first").astype(int)
+    # Ordine per eccesso EPDO: l'ICP e' normalizzato al 99° percentile e vale
+    # 100 per circa 200 siti, quindi non ordina la parte alta della lista.
+    pr = pr.sort_values(["excess_EPDO_i", "ICP"], ascending=False, kind="stable").reset_index(drop=True)
+    pr["rango"] = np.arange(1, len(pr) + 1)
     top = pr.head(n_top).copy()
     ids = top["id_int"]
 
@@ -228,11 +261,13 @@ def main(config: dict[str, Any]) -> None:
     anni.columns = [f"inc_{a}" for a in anni.columns]
     trend, livello = andamento(inc, pr["id_int"], pd.Timestamp("2023-01-01"), inizio, fine)
     log.info("Variazione media della rete (tasso dal 2023 / 2019-2022): %.2f", livello)
-    ctrl = controlli_posizione(top, inc[inc["id_int"].isin(ids)], tutte, trend)
+    ctrl = controlli_posizione(top, inc[inc["id_int"].isin(ids)], tutte, trend, nodi_sito)
 
     iv_path = RADICE_PROGETTO / cfg.get("interventi", "data/raw/interventi_incroci.csv")
     if iv_path.exists():
-        iv = collega_interventi(iv_path, tutte, config)
+        iv = collega_interventi(iv_path, tutte, config, inc.groupby("id_nodo").size().to_dict())
+        iv["id_nodo"] = iv["id_int"]
+        iv["id_int"] = iv["id_int"].map(nodo_sito)
         iv["in_lista"] = iv["id_int"].isin(ids)
         # Prima / dopo grezzo (senza correzione EB ne' andamento della rete).
         tutti = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
@@ -242,7 +277,7 @@ def main(config: dict[str, Any]) -> None:
             if pd.isna(idi) or pd.isna(d):
                 prima.append(np.nan); dopo.append(np.nan); anni_dopo.append(np.nan)
                 continue
-            g = tutti.loc[tutti["id_int"] == idi, "data"]
+            g = tutti.loc[tutti["id_int"].isin(nodi_sito.get(idi, {idi})), "data"]
             a_prima = max((d - inizio).days, 1) / 365.25
             a_dopo = max((fine - d).days, 0) / 365.25
             prima.append((g < d).sum() / a_prima)
@@ -251,7 +286,7 @@ def main(config: dict[str, Any]) -> None:
         iv["incidenti_anno_prima"] = prima
         iv["incidenti_anno_dopo"] = dopo
         iv["anni_dopo"] = anni_dopo
-        iv = iv.merge(pr[["id_int", "rango_ICP", "toponimo", "n_incidenti"]], on="id_int", how="left")
+        iv = iv.merge(pr[["id_int", "rango", "toponimo", "n_incidenti"]], on="id_int", how="left")
         per_int = iv.dropna(subset=["id_int"]).groupby("id_int").apply(
             lambda g: "; ".join(f"{s} {d}".strip() for s, d in zip(g["stato"], g["data_fine_lavori"])))
         log.info("Interventi: %d, collegati %d, nella lista %d", len(iv), int(iv["id_int"].notna().sum()),
@@ -260,7 +295,7 @@ def main(config: dict[str, Any]) -> None:
         iv, per_int = pd.DataFrame(), pd.Series(dtype=object)
 
     geo = gpd.GeoSeries(top.geometry, crs=pr.crs).to_crs("EPSG:4326")
-    out = top[["rango_ICP", "rango_eccesso_EPDO", "id_int", "toponimo", "spf_categoria", "fascia_priorita",
+    out = top[["rango", "id_int", "n_nodi", "id_nodi", "toponimo", "spf_categoria", "fascia_priorita",
                "n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "E_i", "EB_i", "excess_i",
                "excess_EPDO_i", "ICP", "w_i"]].rename(columns={"w_i": "peso_modello"})
     out = out.join(anni, on="id_int").join(trend, on="id_int").join(ctrl, on="id_int")
@@ -271,8 +306,8 @@ def main(config: dict[str, Any]) -> None:
 
     coppie = (inc[inc["id_int"].isin(ids)]
               .groupby(["id_int", "via1", "via2", "metodo"]).size().rename("incidenti").reset_index()
-              .merge(top[["id_int", "rango_ICP", "toponimo"]], on="id_int")
-              .sort_values(["rango_ICP", "incidenti"], ascending=[True, False]))
+              .merge(top[["id_int", "rango", "toponimo"]], on="id_int")
+              .sort_values(["rango", "incidenti"], ascending=[True, False]))
 
     rep = RADICE_PROGETTO / "reports" / "verifica_priorita_intersezioni.xlsx"
     with pd.ExcelWriter(rep) as xw:

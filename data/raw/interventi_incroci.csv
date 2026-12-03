@@ -1,25 +1,23 @@
-id;via_a;via_b;via_c;data_fine_lavori;stato;municipio;nota
-1;Via Cristoforo Colombo;Via del Canale della Lingua;;2025-07-10;completato;;
-2;Via Cardinal Pacca;Via del Casale di San Pio V;;2024-07-04;completato;;
-3;Via Nomentana;Via del Casale di San Basilio;;;non indicato;;
-4;Via Nomentana;Via Lazzaro Spallanzani;;2023-07-20;completato;;
-5;Via Cristoforo Colombo;Piazzale 25 Marzo 1957;;;in corso;;
-6;Via Cristoforo Colombo;Via Pindaro;Via Wolf Ferrari;2025-06-14;completato;;
-7;Via Cristoforo Colombo;Via Cesare Federici;Via Padre Semeria;2025-07-05;completato;;
-8;Via Cristoforo Colombo;Piazzale dell'Agricoltura;;2025-06-30;completato;;
-9;Via Odoardo Beccari;Via Ambrogio Contarini;;2025-03-26;completato;I;
-10;Via Ugo Ojetti;Via Francesco Jovane;;2025-06-20;completato;III;
-11;Viale Cardinal Ginnasi;Via Vannutelli;;2025-10-23;completato;X;
-12;Largo Somalia;;;2025-12-01;completato;II;altezza civico 54
-13;Via Portuense;Viale Martini;;2025-12-19;completato;XI;
-14;Via delle Isole del Capoverde;Via dei Panfili;;2026-04-24;completato;X;
-15;Via Ferdinando di Savoia;Via Maria Adelaide;;2026-04-27;completato;I;
-16;Via di Pietralata;Via dell'Acqua Marcia;;2026-04-29;completato;IV;
-17;Piazzale Dunant;Via di Monteverde;;2026-05-15;completato;XII;
-18;Via Casilina;Via del Casale del Torraccio;;2026-07-28;completato;VI;
-19;Via di Vigna Stelluti;;;2026-08-04;completato;XV;altezza civico 187
-20;Via Recanati;Via Cingoli;;2026-08-24;completato;IV;
-21;Via Casilina;Via di Fontana Candida;;2026-09-03;completato;VI;
-22;Via Nomentana;Via Montasio;;2026-09-17;completato;III;
-23;Via Quirino Majorana;Via Oderisi da Gubbio;;2026-09-28;completato;XI;
-24;Via dell'Acqua Bullicante;Via Formia;;2026-10-22;completato;V;
+id;via_a;via_b;via_c;data_fine_lavori;stato;municipio;nota;lat;lon
+1;Via Cristoforo Colombo;Via del Canale della Lingua;;2025-07-10;completato;;;;
+2;Via Cardinal Pacca;Via del Casale di San Pio V;;2024-07-04;completato;;;;
+3;Via Nomentana;Via del Casale di San Basilio;;;non indicato;;;;
+4;Via Nomentana;Via Lazzaro Spallanzani;;2023-07-20;completato;;;;
+5;Via Cristoforo Colombo;Piazzale 25 Marzo 1957;;;in corso;;;;
+6;Via Cristoforo Colombo;Via Pindaro;Via Wolf Ferrari;2025-06-14;completato;;;;
+7;Via Cristoforo Colombo;Via Cesare Federici;Via Padre Semeria;2025-07-05;completato;;;;
+8;Via Cristoforo Colombo;Piazzale dell'Agricoltura;;2025-06-30;completato;;;;
+9;Via Odoardo Beccari;Via Ambrogio Contarini;;2025-03-26;completato;I;;;
+10;Via Ugo Ojetti;Via Francesco Jovane;;2025-06-20;completato;III;;;
+11;Viale Cardinal Ginnasi;Via Vannutelli;;2025-10-23;completato;X;;;
+13;Via Portuense;Viale Arturo Martini;;2025-12-19;completato;XI;;41.847284;12.414444
+14;Via delle Isole del Capoverde;Via dei Panfili;;2026-04-24;completato;X;;;
+15;Via Ferdinando di Savoia;Via Maria Adelaide;;2026-04-27;completato;I;;;
+16;Via di Pietralata;Via dell'Acqua Marcia;;2026-04-29;completato;IV;;;
+17;Piazzale Enrico Dunant;Via di Monteverde;;2026-05-15;completato;XII;;41.872590;12.458393
+18;Via Casilina;Via del Casale del Torraccio;;2026-07-28;completato;VI;;;
+20;Via Recanati;Via Cingoli;;2026-08-24;completato;IV;;;
+21;Via Casilina;Via di Fontana Candida;;2026-09-03;completato;VI;;41.862672;12.686824
+22;Via Nomentana;Via Montasio;;2026-09-17;completato;III;;;
+23;Via Quirino Majorana;Via Oderisi da Gubbio;;2026-09-28;completato;XI;;;
+24;Via dell'Acqua Bullicante;Via Formia;;2026-10-22;completato;V;;;

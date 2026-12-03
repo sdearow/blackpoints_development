@@ -52,15 +52,19 @@ def _extract_line_coords(geom) -> list[tuple[float, float]]:
 
 
 def _carica_intersezioni(gpkg_path: Path) -> pd.DataFrame:
-    """Modalita' intersezioni: solo il layer ``intersezioni`` di
-    ``priorita_intersezioni.gpkg`` (pipeline i00-i03)."""
+    """Modalita' intersezioni: layer ``siti`` di ``priorita_intersezioni.gpkg``
+    (pipeline i00-i03: un sito per incrocio, le piazze spezzate in piu' nodi
+    unite); ``intersezioni`` (un record per nodo) se ``siti`` manca."""
     if not gpkg_path.exists():
         raise FileNotFoundError(
             f"{gpkg_path} non trovato: eseguire prima la pipeline delle "
             "intersezioni (run_pipeline_intersezioni)."
         )
-    log.info("Caricamento intersezioni da %s", gpkg_path)
-    gdf = gpd.read_file(gpkg_path, layer="intersezioni")
+    import pyogrio
+    layers = {r[0] for r in pyogrio.list_layers(gpkg_path)}
+    layer = "siti" if "siti" in layers else "intersezioni"
+    log.info("Caricamento intersezioni da %s (layer %s)", gpkg_path, layer)
+    gdf = gpd.read_file(gpkg_path, layer=layer)
     wgs = gdf.to_crs("EPSG:4326")
     gdf["lon"] = wgs.geometry.x
     gdf["lat"] = wgs.geometry.y
