@@ -89,3 +89,4 @@ reports/generated/
 !data/raw/progetti/*.gpkg
 !data/raw/progetti/*.qgz
 !data/raw/progetti/*.csv
+!data/raw/interventi_incroci.csv

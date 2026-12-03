@@ -69,15 +69,31 @@ def _icp_da_pesi(d: pd.DataFrame, pesi: dict) -> pd.Series:
 
 
 def _ricalcola_icp_fasce(df: pd.DataFrame, pesi: dict) -> pd.DataFrame:
-    """Ricalcola ICP e fasce con pesi custom, restituendo una copia."""
+    """Ricalcola ICP e fasce con pesi custom, restituendo una copia.
+
+    Fasce (stessa regola della pipeline i03): monitoraggio se il sito non ha
+    eccesso EPDO positivo; gli altri divisi in quartili di ICP, per tipo di
+    sito. I percentili fissi sull'intera distribuzione lasciavano vuote
+    alcune fasce a causa dei molti siti con ICP identico.
+    """
     out = df.copy()
     out["ICP"] = _icp_da_pesi(df, pesi)
-    soglie = [np.nanpercentile(out["ICP"], p) for p in [20, 40, 60, 80]]
-    condizioni = [out["ICP"] <= soglie[0], out["ICP"] <= soglie[1],
-                  out["ICP"] <= soglie[2], out["ICP"] <= soglie[3]]
-    nomi = ["monitoraggio", "bassa", "media", "alta", "altissima"]
-    out["fascia_priorita"] = np.select(condizioni, nomi[:4], default="altissima")
+    out["fascia_priorita"] = "monitoraggio"
+    pos = out["excess_EPDO_i"].fillna(0) > 0
+    for _, g in out[pos].groupby("tipo_sito"):
+        if len(g) >= 4:
+            rango = g["ICP"].rank(method="first") + g["excess_EPDO_i"].rank(method="first") / 1e6
+            out.loc[g.index, "fascia_priorita"] = pd.qcut(
+                rango, 4, labels=["bassa", "media", "alta", "altissima"]).astype(str)
     return out
+
+
+def _primi(d: pd.DataFrame, col: str, n: int) -> pd.DataFrame:
+    """Primi ``n`` siti per ``col``; a parita' (ICP saturato a 100 oltre il
+    99-esimo percentile) decide l'eccesso EPDO."""
+    chiavi = [col] + (["excess_EPDO_i"] if col != "excess_EPDO_i"
+                      and "excess_EPDO_i" in d.columns else [])
+    return d.sort_values(chiavi, ascending=False).head(n)
 
 
 # Pesi di default: l'ICP coincide con la componente A (Eccesso EB-EPDO).
@@ -88,7 +104,7 @@ def _tabella_ranking(d: pd.DataFrame, icp: pd.Series, n: int = 25) -> Any:
     """Costruisce una DataTable col ranking top-N per ICP dato."""
     dd = d.copy()
     dd["ICP"] = icp.loc[dd.index].values
-    dd = dd.nlargest(n, "ICP")
+    dd = _primi(dd, "ICP", n)
     dd.insert(0, "Pos.", range(1, len(dd) + 1))
     rinomina = {
         "Pos.": "Pos.",
@@ -219,7 +235,7 @@ def registra_callbacks(
                 )
 
             metrica_col = metrica if metrica in df_w.columns else "ICP"
-            sub = df_w.loc[mask].nlargest(top_n, metrica_col)
+            sub = _primi(df_w.loc[mask], metrica_col, top_n)
 
             fig = go.Figure()
 
@@ -857,14 +873,16 @@ def registra_callbacks(
                   .value_counts().reindex(ORDINE_FASCE, fill_value=0))
             ci = (sub[sub["tipo_sito"] == "intersezione"]["fascia_priorita"]
                   .value_counts().reindex(ORDINE_FASCE, fill_value=0))
-            fig_bar = go.Figure([
-                go.Bar(name="Segmenti", x=ORDINE_FASCE, y=cs.values,
-                       marker_color=[COLORI_FASCE[f] for f in ORDINE_FASCE],
-                       opacity=0.85),
-                go.Bar(name="Intersezioni", x=ORDINE_FASCE, y=ci.values,
-                       marker_color=[COLORI_FASCE[f] for f in ORDINE_FASCE],
-                       opacity=0.5),
-            ])
+            barre = []
+            if cs.sum() > 0:
+                barre.append(go.Bar(name="Segmenti", x=ORDINE_FASCE, y=cs.values,
+                                    marker_color=[COLORI_FASCE[f] for f in ORDINE_FASCE],
+                                    opacity=0.85))
+            if ci.sum() > 0:
+                barre.append(go.Bar(name="Intersezioni", x=ORDINE_FASCE, y=ci.values,
+                                    marker_color=[COLORI_FASCE[f] for f in ORDINE_FASCE],
+                                    opacity=0.5 if cs.sum() > 0 else 0.85))
+            fig_bar = go.Figure(barre)
             fig_bar.update_layout(
                 **_LAYOUT_BASE, barmode="group",
                 xaxis=dict(tickfont=dict(size=10)),
@@ -876,7 +894,7 @@ def registra_callbacks(
                         "ICP", "A_norm", "B_norm",
                         "C_norm", "D_norm", "n_incidenti", "excess_EPDO_i",
                         "costo_sociale_eccesso_eur"]
-            top_combined = sub.nlargest(50, "ICP").copy()
+            top_combined = _primi(sub, "ICP", 50).copy()
             top_combined.insert(0, "rank", range(1, len(top_combined) + 1))
             cols_tab = [c for c in cols_tab if c in top_combined.columns]
             top_combined = top_combined[cols_tab].round(2)
