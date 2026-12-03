@@ -419,6 +419,15 @@ intersezioni:
   incidenti_rsm_dir: "data/raw/incidenti_rsm"
   incidenti_rsm_glob: "*.csv"
   rete_osm: "data/raw/osm/rete_osm_Roma.geojson"
+  # Fermate TPL attive (ATAC, febbraio 2025): fermata entro raggio_fermate_m.
+  fermate_tpl: "data/raw/fermate_tpl/ATAC_FEB25_STOP.shp"
+  raggio_fermate_m: 50
+  # Rotatorie dalla geometria OSM: poligoni chiusi della rete carrabile,
+  # quasi circolari (4*pi*A/P^2 > soglia) e di diametro in questo intervallo;
+  # l'intersezione e' una rotatoria se dista meno di raggio_rotatoria_m.
+  rotatoria_circolarita_min: 0.85
+  rotatoria_diametro_m: [12, 150]
+  raggio_rotatoria_m: 15
   # Inizio del periodo con coordinate affidabili (errore mediano ~5 m):
   # gli incidenti da qui in poi servono anche a validare/correggere la
   # posizione degli incroci.

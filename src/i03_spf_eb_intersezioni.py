@@ -43,8 +43,24 @@ log = logging.getLogger("i03_spf_eb_intersezioni")
 
 COV_BASE = ["log_flusso"]
 COV_ESTESE = ["log_flusso", "log_flusso_sq", "bracci_4", "bracci_5p", "flusso_imputato",
-              "incrocia_secondaria", "incrocia_principale", "incrocia_servizio"]
+              "incrocia_secondaria", "incrocia_principale", "incrocia_servizio",
+              "pgtu_max_Q", "pgtu_max_IZ", "pgtu_max_IQ", "pgtu_max_S",
+              "pgtu_min_Q", "pgtu_min_IZ", "pgtu_min_IQ",
+              "rotatoria", "v85_10", "iqr_velocita", "fermata_tpl"]
 SEGNO_ATTESO = {"log_flusso": 1, "bracci_4": 1, "bracci_5p": 1, "incrocia_secondaria": 1}
+# Variabili facoltative: entrano nel modello di una categoria solo se
+# significative (p < P_MAX_FACOLTATIVE), una alla volta a partire dalla meno
+# significativa. v85 ha segno negativo: in citta' una v85 bassa indica tessuto
+# denso, congestione, sosta e pedoni (contesto), non "velocita' che protegge".
+FACOLTATIVE = ["incrocia_servizio", "rotatoria", "fermata_tpl", "iqr_velocita",
+               "pgtu_max_Q", "pgtu_max_IZ", "pgtu_max_IQ", "pgtu_max_S",
+               "pgtu_min_Q", "pgtu_min_IZ", "pgtu_min_IQ"]
+P_MAX_FACOLTATIVE = 0.05
+# Zona (distanza da Piazza Venezia): sempre nel modello, riferimento 7-12 km.
+# Senza la zona v85 sovrastima il centro (v85 bassa) e sottostima la periferia.
+CENTRO_ROMA = (12.4823, 41.8960)  # Piazza Venezia, WGS84
+COV_ZONA = ["zona_centro", "zona_semicentro", "zona_periferia"]
+COV_ESTESE = COV_ESTESE + COV_ZONA
 # Classe della strada che incrocia (la meno importante): riferimento = locale,
 # che vale anche quando la classe non e' nota. Una variabile 0/1 entra nel
 # modello di una categoria solo se riguarda almeno MIN_SITI_VARIABILE siti.
@@ -79,6 +95,22 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -
     df["incrocia_secondaria"] = (classe_min == "secondaria").astype(float)
     df["incrocia_principale"] = (classe_min == "principale").astype(float)
     df["incrocia_servizio"] = classe_min.isin(["servizio", "pedonale"]).astype(float)
+    # Classifica PGTU (0 locale, 1 Q, 2 IZ, 3 IQ, 4 S): della strada piu'
+    # importante (una classe) e di quella che incrocia (almeno quella classe).
+    for k, nome in [(1, "Q"), (2, "IZ"), (3, "IQ"), (4, "S")]:
+        df[f"pgtu_max_{nome}"] = (df["pgtu_max"] == k).astype(float)
+        if k < 4:
+            df[f"pgtu_min_{nome}"] = (df["pgtu_min"] >= k).astype(float)
+    df["rotatoria"] = df["rotatoria"].astype(float)
+    df["v85_10"] = df["v85"] / 10.0
+    df["iqr_velocita"] = df["iqr_velocita"].astype(float)
+    df["fermata_tpl"] = (df["n_fermate_tpl"] > 0).astype(float)
+    centro = gpd.GeoSeries(gpd.points_from_xy([CENTRO_ROMA[0]], [CENTRO_ROMA[1]]),
+                           crs="EPSG:4326").to_crs(df.crs).iloc[0]
+    df["dist_centro_km"] = df.geometry.distance(centro) / 1000
+    df["zona_centro"] = (df["dist_centro_km"] < 3).astype(float)
+    df["zona_semicentro"] = df["dist_centro_km"].between(3, 7, inclusive="left").astype(float)
+    df["zona_periferia"] = (df["dist_centro_km"] >= 12).astype(float)
     df["categoria_spf"] = np.where(
         df["semaforizzata"], "semaforizzata",
         np.where(df["classe_max"].isin(["principale", "secondaria"]),
@@ -102,6 +134,16 @@ def calibra(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
                    if d[c].nunique() > 2
                    or MIN_SITI_VARIABILE <= d[c].sum() <= len(d) - MIN_SITI_VARIABILE]
         est = calibra_nb2(d, cov_est)
+        # Selezione all'indietro delle variabili facoltative non significative.
+        while est.get("converged"):
+            pv = est["modello"].pvalues
+            nomi = ["const"] + list(est["nomi_covariate"]) + ["alpha"]
+            cand = {n: p for n, p in zip(nomi, pv) if n in FACOLTATIVE and p > P_MAX_FACOLTATIVE}
+            if not cand:
+                break
+            togli = max(cand, key=cand.get)
+            cov_est = [c for c in cov_est if c != togli]
+            est = calibra_nb2(d, cov_est)
         scelta, motivo = base, "base"
         if est.get("converged") and base.get("converged"):
             if est["aic"] < base["aic"] and _segni_ok(est["coefficienti"]):

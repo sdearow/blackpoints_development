@@ -10,7 +10,9 @@ sulla rete OpenStreetMap (16.000+ vie con nome):
    intersezione (carreggiate separate, piazze, rotatorie);
 3. attributi: vie (nomi), numero di bracci (strade carrabili che escono da
    un cerchio di 40 m), classe della strada principale/secondaria,
-   semaforo (catasto, tipo V), flusso entrante dai TGM TomTom.
+   semaforo (catasto, tipo V), flusso entrante dai TGM TomTom, classifica
+   funzionale PGTU e velocita' (v85, dispersione) degli archi TomTom,
+   rotatoria (dalla geometria), fermate TPL ATAC entro 50 m.
 
 Il flusso entrante = somma TGM degli archi TomTom con un estremo vicino
 all'intersezione / 2 (stessa definizione di s03). Dove TomTom non copre
@@ -40,6 +42,11 @@ log = logging.getLogger("i01_intersezioni_osm")
 RANGO_CLASSE = {"principale": 4, "secondaria": 3, "locale": 2,
                 "servizio": 1, "pedonale": 0}
 RAGGIO_BRACCI_M = 40.0
+# Classifica funzionale PGTU: S scorrimento, IQ interquartiere, IZ
+# interzonale, Q quartiere; 0 = strada locale (non classificata).
+RANGO_PGTU = {"S": 4, "IQ": 3, "IZ": 2, "Q": 1}
+NON_CARRABILI = {"pedestrian", "footway", "path", "cycleway", "steps", "track",
+                 "service", "services", "rest_area"}
 
 
 def carica_osm(percorso, crs: str) -> gpd.GeoDataFrame:
@@ -234,6 +241,56 @@ def flusso_tomtom(centri: gpd.GeoSeries, rete: gpd.GeoDataFrame, raggio: float):
     return flussi, n_archi
 
 
+def attributi_tomtom(centri: gpd.GeoSeries, rete: gpd.GeoDataFrame, raggio: float) -> pd.DataFrame:
+    """Dagli archi TomTom con un estremo entro ``raggio`` / 2: classifica
+    PGTU massima e minima (0 = locale), v85 e dispersione delle velocita'
+    (iqr normalizzato) medie pesate per il TGM. NaN dove TomTom non copre."""
+    estremi, arco = [], []
+    for i, geom in enumerate(rete.geometry):
+        linee = geom.geoms if geom.geom_type == "MultiLineString" else [geom]
+        estremi += [linee[0].coords[0][:2], linee[-1].coords[-1][:2]]
+        arco += [i, i]
+    arco = np.asarray(arco)
+    albero = cKDTree(np.array(estremi))
+    pg = rete["pgtu_classifica"].map(RANGO_PGTU).fillna(0).to_numpy()
+    peso = np.nan_to_num(rete["tgm"].to_numpy(float)) + 1.0
+    v85 = rete["v_85"].to_numpy(float)
+    iqr = rete["iqr_norm"].to_numpy(float)
+    righe = []
+    for x, y in zip(centri.x, centri.y):
+        a = np.unique(arco[albero.query_ball_point((x, y), raggio)]).astype(int)
+        if len(a) == 0:
+            righe.append((0, 0, np.nan, np.nan))
+            continue
+        righe.append((pg[a].max(), pg[a].min(), np.average(v85[a], weights=peso[a]),
+                      np.average(iqr[a], weights=peso[a])))
+    return pd.DataFrame(righe, columns=["pgtu_max", "pgtu_min", "v85", "iqr_velocita"],
+                        index=centri.index)
+
+
+def rotatorie(percorso, crs: str, circolarita_min: float, diametro_m) -> gpd.GeoSeries:
+    """Rotatorie dalla geometria OSM (il file non ha il tag junction):
+    poligoni chiusi dalla rete carrabile, quasi circolari e di diametro
+    plausibile. Cattura anche le rotatorie spezzate in piu' tratti e le
+    piazze circolari, che funzionano allo stesso modo."""
+    from shapely.ops import polygonize, unary_union
+    o = gpd.read_file(percorso).to_crs(crs)
+    o = o[~o["highway"].isin(NON_CARRABILI) & (o["area"].fillna("") != "yes")]
+    poligoni = gpd.GeoSeries(list(polygonize(unary_union(list(o.geometry)))), crs=crs)
+    circ = 4 * np.pi * poligoni.area / poligoni.length ** 2
+    diam = 2 * np.sqrt(poligoni.area / np.pi)
+    return poligoni[(circ > circolarita_min) & (diam > diametro_m[0]) & (diam < diametro_m[1])]
+
+
+def fermate_tpl(centri: gpd.GeoSeries, percorso, raggio: float) -> np.ndarray:
+    """Numero di fermate TPL attive entro ``raggio``."""
+    f = gpd.read_file(percorso)
+    f = f[(f["Attivo"].astype(str).str.upper() == "TRUE")
+          & (f["Soppressa"].astype(str).str.upper() != "TRUE")].to_crs(centri.crs)
+    albero = cKDTree(np.c_[f.geometry.x, f.geometry.y])
+    return np.array([len(v) for v in albero.query_ball_point(np.c_[centri.x, centri.y], raggio)])
+
+
 def vie_altri_enti(osm: gpd.GeoDataFrame, percorso, crs: str,
                    buffer_m: float = 30.0, quota_min: float = 0.5):
     """Vie OSM delle strade di altri enti (GRA, autostrade, tratti ANAS delle
@@ -288,7 +345,7 @@ def calcola_attributi(gdf: gpd.GeoDataFrame, osm: gpd.GeoDataFrame,
 
     # Flusso entrante da TomTom, con imputazione dove manca.
     rete = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["rete_tomtom_prep"],
-                         columns=["tgm"]).to_crs(crs)
+                         columns=["tgm", "pgtu_classifica", "v_85", "iqr_norm"]).to_crs(crs)
     flussi, n_archi = flusso_tomtom(gdf.geometry, rete, float(cfg["raggio_tgm_m"]))
     gdf["n_archi_tomtom"] = n_archi
     gdf["flusso_entrante"] = flussi
@@ -303,6 +360,32 @@ def calcola_attributi(gdf: gpd.GeoDataFrame, osm: gpd.GeoDataFrame,
     log.info("Flusso entrante: osservato da TomTom %d, imputato %d (%.0f%%)",
              int((~gdf["flusso_imputato"]).sum()), int(gdf["flusso_imputato"].sum()),
              100 * gdf["flusso_imputato"].mean())
+
+    # Classifica PGTU e velocita' TomTom; velocita' imputate (mediana per
+    # classe della strada principale) dove TomTom non copre l'incrocio.
+    tt = attributi_tomtom(gdf.geometry, rete, float(cfg["raggio_tgm_m"]))
+    for c in ["pgtu_max", "pgtu_min"]:
+        gdf[c] = tt[c].astype(int)
+    for c in ["v85", "iqr_velocita"]:
+        med = tt[c].groupby(gdf["classe_max"]).transform("median")
+        gdf[c] = tt[c].fillna(med).fillna(tt[c].median())
+    log.info("Classifica PGTU (max): %s", gdf["pgtu_max"].value_counts().sort_index().to_dict())
+
+    # Rotatorie (geometria OSM) e fermate TPL.
+    rot = rotatorie(RADICE_PROGETTO / cfg["rete_osm"], crs,
+                    float(cfg.get("rotatoria_circolarita_min", 0.85)),
+                    cfg.get("rotatoria_diametro_m", [12, 150]))
+    area_rot = rot.buffer(float(cfg.get("raggio_rotatoria_m", 15))).union_all()
+    gdf["rotatoria"] = gdf.geometry.within(area_rot)
+    log.info("Rotatorie riconosciute: %d -> %d intersezioni", len(rot), int(gdf["rotatoria"].sum()))
+    if cfg.get("fermate_tpl") and (RADICE_PROGETTO / cfg["fermate_tpl"]).exists():
+        gdf["n_fermate_tpl"] = fermate_tpl(gdf.geometry, RADICE_PROGETTO / cfg["fermate_tpl"],
+                                           float(cfg.get("raggio_fermate_m", 50)))
+    else:
+        log.warning("Fermate TPL non trovate: n_fermate_tpl = 0")
+        gdf["n_fermate_tpl"] = 0
+    log.info("Intersezioni con fermata TPL entro %s m: %d", cfg.get("raggio_fermate_m", 50),
+             int((gdf["n_fermate_tpl"] > 0).sum()))
 
     # Strade di altri enti: intersezione vicina (30 m) a una di esse e che
     # la contiene tra le sue vie. Escluse dai modelli (i03), come i segmenti.

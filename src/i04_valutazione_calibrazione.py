@@ -51,7 +51,7 @@ from src.config import RADICE_PROGETTO, carica_config  # noqa: E402
 
 log = logging.getLogger("i04_valutazione_calibrazione")
 
-CENTRO_ROMA = (12.4964, 41.9028)  # Piazza Venezia circa, WGS84
+from src.i03_spf_eb_intersezioni import CENTRO_ROMA  # noqa: E402  Piazza Venezia
 
 
 def oe_con_ic(O: np.ndarray, E: np.ndarray, alpha: float) -> tuple[float, float, float]:
@@ -288,7 +288,8 @@ def main(config: dict[str, Any]) -> None:
             "moran_I_residui": round(I, 3), "moran_p": p_moran,
             **{k: round(v, 3) for k, v in cv.items()},
         })
-        for var in ["classe_bracci", "flusso_imputato", "classe_min", "zona", "origine"]:
+        for var in ["classe_bracci", "flusso_imputato", "classe_min", "pgtu_max", "rotatoria",
+                    "fermata_tpl", "zona", "origine"]:
             for val, g in d.groupby(var, observed=True):
                 if len(g) < 20:
                     continue
