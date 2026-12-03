@@ -438,6 +438,10 @@ intersezioni:
   anni_coordinate_affidabili_storico: [2005, 2013]
   # Correzioni manuali agli incroci (compilate da reports/verifica_*).
   correzioni_manuali: "data/raw/correzioni_incroci.csv"
+  # Interventi realizzati o in corso sugli incroci (step i05: verifica lista).
+  interventi: "data/raw/interventi_incroci.csv"
+  # Step i05: quanti incroci verificare (per indice di priorita').
+  n_verifica: 200
   # Nodi OSM entro questo raggio vengono fusi in un'unica intersezione.
   raggio_cluster_m: 30
   # Vie che non condividono nodi ma passano entro questa distanza:

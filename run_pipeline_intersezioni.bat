@@ -41,7 +41,8 @@ REM i00: incidenti unificati 2019-2026 (storico + RSM).
 REM i01: intersezioni dalla rete OSM.
 REM i02: ricollocazione per via1/via2 e assegnazione alle intersezioni.
 REM i03: SPF, Empirical Bayes, priorita'.
-SET STEPS=src.s01_preparazione_rete src.i00_incidenti_unificati src.i01_intersezioni_osm src.i02_assegnazione_intersezioni src.i03_spf_eb_intersezioni
+REM i04: valutazione della calibrazione. i05: verifica dei primi incroci della lista.
+SET STEPS=src.s01_preparazione_rete src.i00_incidenti_unificati src.i01_intersezioni_osm src.i02_assegnazione_intersezioni src.i03_spf_eb_intersezioni src.i04_valutazione_calibrazione src.i05_verifica_priorita
 
 FOR %%S IN (%STEPS%) DO (
     echo.
