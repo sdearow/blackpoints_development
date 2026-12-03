@@ -4,12 +4,13 @@ Sulle intersezioni OSM (i01) con gli incidenti assegnati per nome (i02),
 periodo ``intersezioni.data_inizio`` - ultimo incidente disponibile:
 
 1. dataset per intersezione: conteggi per gravita' e pedoni, flusso
-   entrante, classe di bracci (<=3 / 4 / 5+), categoria SPF:
+   entrante, classe di bracci (<=3 / 4 / 5+), classe della strada che
+   incrocia (locale se non nota), categoria SPF:
    ``semaforizzata``, ``non_sem_principale`` (strada principale o
    secondaria), ``non_sem_locale``;
 2. SPF binomiale negativa per categoria (riusa ``calibra_nb2`` di s03).
    Modello base: log flusso. Esteso: + log flusso^2 centrato, classi di
-   bracci, flusso imputato. L'esteso e' adottato solo se migliora l'AIC e
+   bracci, flusso imputato, classe della strada che incrocia. L'esteso e' adottato solo se migliora l'AIC e
    i coefficienti hanno il segno atteso (flusso > 0, bracci >= 0);
 3. diagnostica di calibrazione: O/E per decile, CURE sul flusso, Pearson;
 4. Empirical Bayes con k = alpha, EPDO, costo sociale (riusa s04);
@@ -41,8 +42,13 @@ from src.s05_indice_composito import assembla_priorita, riassumi_priorita
 log = logging.getLogger("i03_spf_eb_intersezioni")
 
 COV_BASE = ["log_flusso"]
-COV_ESTESE = ["log_flusso", "log_flusso_sq", "bracci_4", "bracci_5p", "flusso_imputato"]
-SEGNO_ATTESO = {"log_flusso": 1, "bracci_4": 1, "bracci_5p": 1}
+COV_ESTESE = ["log_flusso", "log_flusso_sq", "bracci_4", "bracci_5p", "flusso_imputato",
+              "incrocia_secondaria", "incrocia_principale", "incrocia_servizio"]
+SEGNO_ATTESO = {"log_flusso": 1, "bracci_4": 1, "bracci_5p": 1, "incrocia_secondaria": 1}
+# Classe della strada che incrocia (la meno importante): riferimento = locale,
+# che vale anche quando la classe non e' nota. Una variabile 0/1 entra nel
+# modello di una categoria solo se riguarda almeno MIN_SITI_VARIABILE siti.
+MIN_SITI_VARIABILE = 20
 
 
 def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -> gpd.GeoDataFrame:
@@ -69,6 +75,10 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float) -
     df["bracci_4"] = (df["n_bracci"] == 4).astype(float)
     df["bracci_5p"] = (df["n_bracci"] >= 5).astype(float)
     df["flusso_imputato"] = df["flusso_imputato"].astype(float)
+    classe_min = df["classe_min"].fillna("locale")
+    df["incrocia_secondaria"] = (classe_min == "secondaria").astype(float)
+    df["incrocia_principale"] = (classe_min == "principale").astype(float)
+    df["incrocia_servizio"] = classe_min.isin(["servizio", "pedonale"]).astype(float)
     df["categoria_spf"] = np.where(
         df["semaforizzata"], "semaforizzata",
         np.where(df["classe_max"].isin(["principale", "secondaria"]),
@@ -87,7 +97,11 @@ def calibra(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
     modelli = {}
     for cat, d in df[df["in_modello"]].groupby("categoria_spf"):
         base = calibra_nb2(d, COV_BASE)
-        est = calibra_nb2(d, COV_ESTESE)
+        # Variabili 0/1 con meno di MIN_SITI_VARIABILE siti (o costanti) escluse.
+        cov_est = [c for c in COV_ESTESE
+                   if d[c].nunique() > 2
+                   or MIN_SITI_VARIABILE <= d[c].sum() <= len(d) - MIN_SITI_VARIABILE]
+        est = calibra_nb2(d, cov_est)
         scelta, motivo = base, "base"
         if est.get("converged") and base.get("converged"):
             if est["aic"] < base["aic"] and _segni_ok(est["coefficienti"]):

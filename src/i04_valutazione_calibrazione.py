@@ -17,9 +17,9 @@ Test eseguiti:
 2. calibrazione per decili del valore atteso E (O/E con IC 95%);
 3. CURE (residui cumulati) su log flusso e su E: quota fuori dalle bande
    +-2 sigma e massimo scostamento in sigma;
-4. sottogruppi non usati come covariate (bracci, flusso imputato, classe
-   della strada secondaria, distanza dal centro): un O/E lontano da 1
-   indica un effetto non catturato dal modello;
+4. sottogruppi (bracci, flusso imputato, classe della strada che
+   incrocia, distanza dal centro): un O/E lontano da 1 indica un effetto
+   non catturato dal modello;
 5. stabilita' temporale: O/E per anno;
 6. validazione incrociata a 5 gruppi: il modello stimato sull'80% dei
    siti predice il 20% escluso (O/E e log-verosimiglianza fuori campione);
@@ -130,7 +130,7 @@ def moran_residui(d: gpd.GeoDataFrame, residui: np.ndarray) -> tuple[float, floa
     return float(mi.I), float(mi.p_sim)
 
 
-def validazione_temporale(pr: pd.DataFrame, inc: pd.DataFrame, covariate: list[str],
+def validazione_temporale(pr: pd.DataFrame, inc: pd.DataFrame, covariate: dict[str, list[str]],
                           taglio: pd.Timestamp) -> pd.DataFrame:
     """Modello stimato prima di ``taglio``, verificato sugli anni successivi.
 
@@ -149,9 +149,9 @@ def validazione_temporale(pr: pd.DataFrame, inc: pd.DataFrame, covariate: list[s
     d["O_B"] = d["id_int"].map(cb).fillna(0)
     d["E_A"] = np.nan
     d["EB_A"] = np.nan
-    for _, g in d.groupby("spf_categoria"):
+    for cat, g in d.groupby("spf_categoria"):
         y = g["O_A"].to_numpy(float)
-        X = sm.add_constant(g[covariate].to_numpy(float), has_constant="add")
+        X = sm.add_constant(g[covariate[cat]].to_numpy(float), has_constant="add")
         off = np.full(len(g), np.log(anni_a))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -312,7 +312,7 @@ def main(config: dict[str, Any]) -> None:
                  oe_dec.min(), oe_dec.max(), sintesi[-1]["decili_con_1_nell_IC95"],
                  100 * sintesi[-1]["CURE_flusso_fuori_bande"], cv["OE_fuori_campione"], I, p_moran)
 
-    cov = list(next(iter(modelli.values()))["nomi_covariate"])
+    cov = {c: list(m["nomi_covariate"]) for c, m in modelli.items()}
     vt = validazione_temporale(pr, inc, cov, pd.Timestamp("2023-01-01"))
     vt.to_csv(cartella / "validazione_temporale.csv", index=False)
     log.info("Validazione temporale (stima 2019-2022, verifica 2023-%s):\n%s",
