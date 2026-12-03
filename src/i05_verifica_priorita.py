@@ -81,6 +81,7 @@ def controlli_posizione(pr: gpd.GeoDataFrame, inc: pd.DataFrame,
     righe = []
     xy = dict(zip(pr["id_int"], zip(pr.geometry.x, pr.geometry.y)))
     chiavi_int = tutte.set_index("id_int")["chiavi"].str.split("|").apply(set)
+    xy_nodi = dict(zip(tutte["id_int"], zip(tutte.geometry.x, tutte.geometry.y)))
     for idi, g in inc.groupby("id_int"):
         x0, y0 = xy[idi]
         n = len(g)
@@ -88,7 +89,11 @@ def controlli_posizione(pr: gpd.GeoDataFrame, inc: pd.DataFrame,
         coppie = g.groupby(["va", "vb"]).size().sort_values(ascending=False)
         (va, vb), n_coppia = coppie.index[0], int(coppie.iloc[0])
         aff = g[g["coord_affidabili"].fillna(False).astype(bool)]
-        d_aff = np.hypot(aff["x"] - aff["xn"], aff["y"] - aff["yn"])
+        # Distanza dal nodo del sito piu' vicino (un sito puo' avere piu' nodi).
+        nx = np.array([xy_nodi[k][0] for k in propri if k in xy_nodi])
+        ny = np.array([xy_nodi[k][1] for k in propri if k in xy_nodi])
+        d_aff = (np.min(np.hypot(aff["x"].to_numpy()[:, None] - nx[None], aff["y"].to_numpy()[:, None] - ny[None]), axis=1)
+                 if len(aff) and len(nx) else np.array([]))
         # Altri incroci (insieme completo) che contengono entrambe le vie.
         altri = [j for j, ks in chiavi_int.items() if j not in propri and va in ks and vb in ks]
         if altri:
@@ -208,7 +213,8 @@ def collega_interventi(path, tutte: gpd.GeoDataFrame, config: dict[str, Any],
 
 
 LEGENDA = [
-    ("rango", "posizione per eccesso EPDO (l'ICP vale 100 per circa 200 siti e non li ordina)"),
+    ("rango", "posizione per eccesso EPDO tra i siti candidati (i 500 con piu' incidenti); l'ICP vale 100 per circa 200 siti e non li ordina"),
+    ("rango_incidenti", "posizione per numero di incidenti osservati su tutti i siti"),
     ("rango_EPDO_osservato", "posizione per incidenti EPDO osservati (12 mortali, 3 feriti, 1 solo danni), senza confronto con il modello"),
     ("semaforo_da_incidenti, quota_sem_dichiarata, dist_semaforo_m", "semaforizzata per gli incidenti dichiarati a intersezione semaforizzata (>= 40%) con un semaforo del catasto entro 100 m ma oltre 30 m"),
     ("n_nodi, id_nodi", "nodi OSM del sito: piu' di uno per piazze e piazzali (stesso nome entro 150 m) e per incroci delle stesse due vie spezzati in piu' nodi (entro 100 m)"),
@@ -251,14 +257,16 @@ def main(config: dict[str, Any]) -> None:
     inizio = pd.Timestamp(cfg["data_inizio"])
     fine = inc["data"].max()
 
-    # Ordine per eccesso EPDO: l'ICP e' normalizzato al 99° percentile e vale
-    # 100 per circa 200 siti, quindi non ordina la parte alta della lista.
-    pr = pr.sort_values(["excess_EPDO_i", "ICP"], ascending=False, kind="stable").reset_index(drop=True)
-    pr["rango"] = np.arange(1, len(pr) + 1)
-    # Seconda classifica: incidenti EPDO osservati (senza confronto con il
-    # modello), per i siti molto incidentati ma "attesi" per il loro traffico.
+    # Lista: i ``n_candidati`` siti con piu' incidenti (a parita', EPDO),
+    # ordinati per eccesso EPDO. L'ICP non serve a ordinare: e' normalizzato
+    # al 99° percentile e vale 100 per circa 200 siti.
+    n_cand = int(cfg.get("n_candidati", 500))
+    pr = pr.sort_values(["n_incidenti", "EPDO_i"], ascending=False, kind="stable").reset_index(drop=True)
+    pr["rango_incidenti"] = np.arange(1, len(pr) + 1)
     pr["rango_EPDO_osservato"] = pr["EPDO_i"].rank(ascending=False, method="first").astype(int)
-    top = pr[(pr["rango"] <= n_top) | (pr["rango_EPDO_osservato"] <= n_top)].copy()
+    top = pr.head(n_cand).sort_values("excess_EPDO_i", ascending=False, kind="stable").copy()
+    top["rango"] = np.arange(1, len(top) + 1)
+    pr = pr.merge(top[["id_int", "rango"]], on="id_int", how="left")
     ids = top["id_int"]
 
     anni = inc[inc["id_int"].isin(ids)].pivot_table(index="id_int", columns="anno", values="id_incidente",
@@ -300,12 +308,22 @@ def main(config: dict[str, Any]) -> None:
         iv, per_int = pd.DataFrame(), pd.Series(dtype=object)
 
     geo = gpd.GeoSeries(top.geometry, crs=pr.crs).to_crs("EPSG:4326")
-    out = top[["rango", "rango_EPDO_osservato", "id_int", "n_nodi", "id_nodi", "toponimo", "spf_categoria",
+    out = top[["rango", "rango_incidenti", "rango_EPDO_osservato", "id_int", "n_nodi", "id_nodi", "toponimo", "spf_categoria",
                "fascia_priorita", "n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "EPDO_i", "E_i", "EB_i",
                "excess_i", "excess_EPDO_i", "ICP", "w_i", "semaforo_da_incidenti", "quota_sem_dichiarata",
                "dist_semaforo_m"]].rename(columns={"w_i": "peso_modello"})
     out = out.join(anni, on="id_int").join(trend, on="id_int").join(ctrl, on="id_int")
     out["intervento"] = out["id_int"].map(per_int).fillna("")
+    # Controllo dell'assegnazione con le coordinate affidabili (step i06).
+    ctrl_path = RADICE_PROGETTO / "reports" / "controllo_assegnazione.xlsx"
+    if ctrl_path.exists():
+        c6 = pd.read_excel(ctrl_path, sheet_name="siti").set_index("id_sito")
+        cols6 = ["affidabili_assegnati", "affidabili_coerenti", "quota_coerenti",
+                 "affidabili_vicini_qui_ma_assegnati_altrove", "affidabili_vicini_qui_non_assegnati",
+                 "rif_2005_2013_dist_mediana_m", "estensione_m", "anomalie", "note_geometria"]
+        out = out.join(c6[cols6].rename(columns={"anomalie": "anomalie_geometria_assegnazione"}), on="id_int")
+        da_c = out["anomalie_geometria_assegnazione"].fillna("") != ""
+        out.loc[da_c, "verifica"] = "da controllare"
     out["lat"] = geo.y.round(6).to_numpy()
     out["lon"] = geo.x.round(6).to_numpy()
     out["google_maps"] = [f"https://www.google.com/maps?q={a},{b}" for a, b in zip(out["lat"], out["lon"])]
@@ -317,18 +335,15 @@ def main(config: dict[str, Any]) -> None:
 
     rep = RADICE_PROGETTO / "reports" / "verifica_priorita_intersezioni.xlsx"
     with pd.ExcelWriter(rep) as xw:
-        out[out["rango"] <= n_top].sort_values("rango").round(3).to_excel(
-            xw, sheet_name="lista_eccesso", index=False)
-        out[out["rango_EPDO_osservato"] <= n_top].sort_values("rango_EPDO_osservato").round(3).to_excel(
-            xw, sheet_name="lista_EPDO_osservato", index=False)
+        out.sort_values("rango").round(3).to_excel(xw, sheet_name="lista", index=False)
         coppie.to_excel(xw, sheet_name="coppie_vie", index=False)
         if len(iv):
             iv.to_excel(xw, sheet_name="interventi", index=False)
         pd.DataFrame(LEGENDA, columns=["colonna", "significato"]).to_excel(xw, sheet_name="legenda", index=False)
-    log.info("Siti nelle due liste: %d (in entrambe %d)", len(out),
-             int(((out["rango"] <= n_top) & (out["rango_EPDO_osservato"] <= n_top)).sum()))
-    log.info("Primi %d + %d: %s | da controllare %d | andamento %s | con intervento %d",
-             n_top, n_top, out["spf_categoria"].value_counts().to_dict(), int((out["verifica"] != "ok").sum()),
+    log.info("Candidati: %d siti con almeno %d incidenti; eccesso EPDO > 0: %d", len(out),
+             int(out["n_incidenti"].min()), int((out["excess_EPDO_i"] > 0).sum()))
+    log.info("Candidati %d: %s | da controllare %d | andamento %s | con intervento %d",
+             len(out), out["spf_categoria"].value_counts().to_dict(), int((out["verifica"] != "ok").sum()),
              out["andamento"].value_counts().to_dict(), int((out["intervento"] != "").sum()))
     log.info("Salvato %s", rep)
 

@@ -442,6 +442,8 @@ intersezioni:
   interventi: "data/raw/interventi_incroci.csv"
   # Step i05: quanti incroci verificare (per indice di priorita').
   n_verifica: 200
+  # i05: lista = i siti con piu' incidenti (siti, non nodi), ordinati per eccesso EPDO.
+  n_candidati: 500
   # i03: nodi della stessa piazza/largo entro questa distanza uniti in un sito.
   raggio_piazza_m: 150
   # i03: nodi delle stesse due vie entro questa distanza uniti (carreggiate separate).

@@ -194,7 +194,9 @@ def predici(df: pd.DataFrame, modelli: dict[str, dict[str, Any]]) -> pd.DataFram
     df["E_i"] = np.nan
     df["k_spf"] = np.nan
     for cat, m in modelli.items():
-        mask = df["in_modello"] & (df["categoria_spf"] == cat)
+        # Previsione anche per i nodi fuori dai modelli (1-2 bracci): servono
+        # quando entrano in un sito con altri nodi (i03, aggrega_piazze).
+        mask = ~df["altri_enti"].astype(bool) & (df["categoria_spf"] == cat)
         X = sm.add_constant(df.loc[mask, m["nomi_covariate"]].to_numpy(float), has_constant="add")
         df.loc[mask, "E_i"] = m["modello"].predict(X, offset=df.loc[mask, "log_n_anni"].to_numpy(float))
         df.loc[mask, "k_spf"] = m["k"]
@@ -242,18 +244,22 @@ def fasce_su_eccesso(pr: pd.DataFrame) -> pd.Series:
 
 PREFISSI_PIAZZA = ("piazza", "piazzale", "piazzetta", "largo")
 SOMMATE = ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
-           "n_incidenti_storico", "n_fermate_tpl", "flusso_entrante"]
+           "n_incidenti_storico", "n_fermate_tpl"]
 
 
 def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float,
-                  raggio_stesse_vie_m: float = 100.0) -> pd.Series:
+                  raggio_stesse_vie_m: float = 100.0) -> tuple[pd.Series, pd.Series]:
     """Nodi della stessa piazza (o largo) entro ``raggio_m`` l'uno dall'altro
     (legame singolo), uniti anche tra piazze diverse che condividono un nodo.
     Restituisce l'id del gruppo per i nodi con almeno un compagno, NaN per
     gli altri. Le grandi piazze e i piazzali (es. Piazzale 25 Marzo 1957 sulla
     Colombo) sono spezzati da OSM in piu' incroci: separati, i loro incidenti
     si dividono e nessun nodo emerge, anche se la piazza nel suo insieme e'
-    un punto nero."""
+    un punto nero.
+
+    Restituisce anche, per ogni nodo, l'incrocio a cui appartiene: i nodi
+    delle stesse due vie entro ``raggio_stesse_vie_m`` sono lo stesso
+    incrocio spezzato (carreggiate separate) e ne condividono il traffico."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
@@ -277,27 +283,35 @@ def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float,
     # prende gli incidenti e quello a 90 m il traffico e il semaforo.
     xy_all = np.c_[df.geometry.x, df.geometry.y]
     chiavi = [set(str(c).split("|")) for c in df["chiavi"]]
+    r_inc, c_inc = [], []
     for a, b in cKDTree(xy_all).query_pairs(raggio_stesse_vie_m):
         if len(chiavi[a] & chiavi[b]) >= 2:
-            righe.append(a)
-            colonne.append(b)
+            r_inc.append(a)
+            c_inc.append(b)
     n = len(df)
-    g = coo_matrix((np.ones(len(righe)), (righe, colonne)), shape=(n, n))
+    g = coo_matrix((np.ones(len(righe + r_inc)), (righe + r_inc, colonne + c_inc)), shape=(n, n))
     _, lab = connected_components(g, directed=False)
     lab = pd.Series(lab, index=df.index)
     dim = lab.map(lab.value_counts())
-    return lab.where(dim > 1)
+    gi = coo_matrix((np.ones(len(r_inc)), (r_inc, c_inc)), shape=(n, n))
+    _, lab_inc = connected_components(gi, directed=False)
+    return lab.where(dim > 1), pd.Series(lab_inc, index=df.index)
 
 
 def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
                    raggio_stesse_vie_m: float = 100.0) -> gpd.GeoDataFrame:
-    """Un sito per piazza: osservati e attesi sommati, alpha del sito
-    ricavato dalla varianza della somma (sum alpha_i E_i^2 / (sum E_i)^2),
-    attributi descrittivi dal nodo con piu' incidenti attesi. I nodi isolati
-    restano siti a se'. Colonne aggiunte: ``n_nodi``, ``id_nodi``."""
+    """Un sito per piazza o per incrocio spezzato in piu' nodi. Osservati
+    sommati; atteso = somma, sugli incroci distinti del sito, dell'atteso
+    del nodo principale di ciascun incrocio (i nodi dello stesso incrocio
+    hanno lo stesso traffico: sommarli lo conterebbe due volte); alpha dalla
+    varianza della somma (sum alpha E^2 / (sum E)^2); attributi descrittivi
+    dal nodo con piu' incidenti attesi. I nodi con 1-2 bracci (fuori dai
+    modelli) entrano solo se uniti ad altri nodi: es. Prenestina / Togliatti,
+    dove il nodo con il semaforo e il traffico ha 2 bracci nel conteggio OSM.
+    I nodi isolati restano siti a se'. Colonne aggiunte: ``n_nodi``, ``id_nodi``."""
     df = df.copy()
-    df["gruppo_piazza"] = gruppi_piazze(df, raggio_m, raggio_stesse_vie_m)
-    singoli = df[df["gruppo_piazza"].isna()].copy()
+    df["gruppo_piazza"], df["incrocio"] = gruppi_piazze(df, raggio_m, raggio_stesse_vie_m)
+    singoli = df[df["gruppo_piazza"].isna() & df["in_modello"].astype(bool)].copy()
     singoli["n_nodi"] = 1
     singoli["id_nodi"] = singoli["id_int"].astype(str)
     righe = []
@@ -307,9 +321,11 @@ def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
         for c in SOMMATE:
             if c in g:
                 princ[c] = g[c].sum()
-        E = g["E_i"].to_numpy(float)
+        rapp = g.loc[g.groupby("incrocio")["E_i"].idxmax()]
+        E = rapp["E_i"].to_numpy(float)
         princ["E_i"] = E.sum()
-        princ["k_spf"] = float(np.sum(g["k_spf"].to_numpy(float) * E ** 2) / E.sum() ** 2)
+        princ["k_spf"] = float(np.sum(rapp["k_spf"].to_numpy(float) * E ** 2) / E.sum() ** 2)
+        princ["n_incroci"] = len(rapp)
         nomi = sorted({n for t in g["toponimi"] for n in str(t).split(" | ")})
         princ["toponimi"] = " | ".join(nomi)
         princ["chiavi"] = "|".join(sorted({k for t in g["chiavi"] for k in str(t).split("|")}))
@@ -323,7 +339,8 @@ def aggrega_piazze(df: gpd.GeoDataFrame, raggio_m: float,
         nuovo_id += 1
         righe.append(princ)
     agg = gpd.GeoDataFrame(righe, geometry="geometry", crs=df.crs)
-    out = pd.concat([singoli, agg], ignore_index=True).drop(columns="gruppo_piazza")
+    singoli["n_incroci"] = 1
+    out = pd.concat([singoli, agg], ignore_index=True).drop(columns=["gruppo_piazza", "incrocio"])
     return gpd.GeoDataFrame(out, geometry="geometry", crs=df.crs)
 
 
@@ -377,7 +394,7 @@ def main(config: dict[str, Any]) -> None:
     log.info("Priorita' per nodo: %s", riassumi_priorita(pr))
     # Layer "siti": nodi della stessa piazza uniti (lista, dashboard, i05).
     raggio = float(cfg.get("raggio_piazza_m", 150))
-    siti = aggrega_piazze(gpd.GeoDataFrame(df[df["in_modello"]], geometry="geometry", crs=inter.crs),
+    siti = aggrega_piazze(gpd.GeoDataFrame(df[~df["altri_enti"].astype(bool)], geometry="geometry", crs=inter.crs),
                           raggio, float(cfg.get("raggio_stesse_vie_m", 100)))
     siti = arricchisci_con_eb_epdo(siti, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
     siti["costo_sociale_eccesso_eur_anno"] = siti["costo_sociale_eccesso_eur"] / n_anni
