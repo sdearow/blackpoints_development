@@ -43,6 +43,8 @@ from src.utils.incroci import IndiceIncroci
 log = logging.getLogger("t00_incidenti_segmenti")
 
 DIST_COERENTE_M = 50.0
+PREFISSI_VIA = {"via", "viale", "piazza", "piazzale", "largo", "lungotevere", "circonvallazione",
+                "corso", "vicolo", "salita", "clivo", "borgo", "galleria", "ponte", "strada", "v.", "v.le", "p.zza"}
 TIPI_USABILI = {"civico"}
 
 
@@ -153,6 +155,13 @@ def geocodifica_civici(seg: pd.DataFrame, ind: pd.DataFrame, idx: IndiceIncroci,
     for via, g in seg[m].groupby("via1"):
         chiavi, _ = idx.risolvi_nome(via)
         noti = per_via.get("|".join(sorted(chiavi)))
+        if noti is None and via.split(" ")[0].lower() not in PREFISSI_VIA:
+            # "Trionfale", "Ostiense": nome senza "Via" (o "Viale"...)
+            for pref in ("Via", "Viale", "Piazza", "Largo"):
+                c2, _ = idx.risolvi_nome(f"{pref} {via}")
+                if "|".join(sorted(c2)) in per_via:
+                    chiavi, noti = c2, per_via["|".join(sorted(c2))]
+                    break
         if noti is None or noti.empty:
             continue
         geom = idx._unione(chiavi)
