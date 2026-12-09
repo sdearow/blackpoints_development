@@ -653,7 +653,14 @@ CLASSIFICHE_SEG_DASH = [
     {"label": " Numero di incidenti", "value": "incidenti"},
     {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
     {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
+    {"label": " Utenti vulnerabili: EPDO con pedoni x5", "value": "vulnerabile"},
     {"label": " Densita' (incidenti per 100 m)", "value": "densita"},
+]
+
+CLASSIFICHE_COMB_DASH = [
+    {"label": " Utenti vulnerabili: EPDO con pedoni x5", "value": "vulnerabile"},
+    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
+    {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
 ]
 
 CLASSIFICHE_DASH = [
@@ -677,7 +684,9 @@ def tab_classifiche() -> html.Div:
                             dcc.RadioItems(id="cls-tipo",
                                            options=[{"label": " Intersezioni", "value": "intersezioni"},
                                                     {"label": " Tratti di strada (ambiti lungo la via)",
-                                                     "value": "segmenti"}],
+                                                     "value": "segmenti"},
+                                                    {"label": " Intersezioni + tratti di strada",
+                                                     "value": "combinate"}],
                                            value="intersezioni", labelStyle=stile_label,
                                            inputStyle={"marginRight": "6px"}),
                             html.P("Classifica", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),

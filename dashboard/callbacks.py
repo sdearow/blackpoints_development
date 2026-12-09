@@ -1456,6 +1456,12 @@ def _lista_classifica(cls: pd.DataFrame, classifica: str, top: int, categorie: l
 
 def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) -> None:
     segmenti = tutte.pop("__segmenti__", {}) or {}
+    combinate = tutte.pop("__combinate__", {}) or {}
+
+    def _comb(periodo):
+        if not combinate:
+            return None
+        return combinate.get(periodo) if periodo in combinate else next(iter(combinate.values()))
 
     def _cls(periodo):
         return tutte.get(periodo) if periodo in tutte else next(iter(tutte.values()))
@@ -1465,7 +1471,7 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
             return None
         return segmenti.get(periodo) if periodo in segmenti else next(iter(segmenti.values()))
 
-    from dashboard.layouts import CLASSIFICHE_DASH, CLASSIFICHE_SEG_DASH
+    from dashboard.layouts import CLASSIFICHE_COMB_DASH, CLASSIFICHE_DASH, CLASSIFICHE_SEG_DASH
 
     @app.callback(
         Output("cls-classifica", "options"),
@@ -1476,6 +1482,8 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
     def opzioni_classifica(tipo):
         if tipo == "segmenti":
             return CLASSIFICHE_SEG_DASH, "incidenti", {"display": "none"}
+        if tipo == "combinate":
+            return CLASSIFICHE_COMB_DASH, "vulnerabile", {"display": "none"}
         return CLASSIFICHE_DASH, "eccesso_EPDO", {}
 
     @app.callback(
@@ -1492,6 +1500,8 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
         try:
             if tipo == "segmenti":
                 return _vista_segmenti(_seg(periodo), classifica, top)
+            if tipo == "combinate":
+                return _vista_combinata(_comb(periodo), classifica, top)
             cls = _cls(periodo)
             col_rango, metrica, etichetta = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])
             d = _lista_classifica(cls, classifica, top, categorie)
@@ -1568,6 +1578,13 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
         prevent_initial_call=True,
     )
     def scarica_classifica(_, classifica, top, categorie, periodo, tipo):
+        if tipo == "combinate":
+            c = _comb(periodo)
+            col = f"rango_{classifica}"
+            d = c[c[col].le(int(top or 100))].sort_values(col)
+            d = d[[col] + [x for x in d.columns if not x.startswith("rango_") and x != "coords"]]
+            return dict(content=d.to_csv(index=False, sep=";", decimal=","),
+                        filename=f"top{int(top or 100)}_combinata_{classifica}_{str(periodo).split(' ')[0]}.csv")
         if tipo == "segmenti":
             d = _lista_segmenti(_seg(periodo), classifica, top)
             col = f"rango_{classifica}"
@@ -1582,6 +1599,7 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
 
 
 _SEG_METRICA = {"incidenti": ("n_incidenti", "Incidenti"), "EPDO": ("EPDO", "EPDO"),
+                "vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile"),
                 "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "densita": ("incidenti_per_100m", "Incidenti / 100 m")}
 
 
@@ -1631,7 +1649,8 @@ def _vista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int):
                                         zoom=10)})
     colonne = [(col, "Pos."), ("via", "Via"), ("civici", "Civici"), ("lunghezza_m", "Lungh. m"),
                ("n_incidenti", "Inc."), ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"),
-               ("EPDO_pedoni", "EPDO ped."), ("incidenti_per_100m", "Inc./100 m"), ("verifica", "Verifica")]
+               ("EPDO_pedoni", "EPDO ped."), ("EPDO_vulnerabile", "EPDO vuln."),
+               ("incidenti_per_100m", "Inc./100 m"), ("verifica", "Verifica")]
     colonne = [(c, n) for c, n in colonne if c in d.columns]
     tab = d[[c for c, _ in colonne]].round(1)
     tabella = dash_table.DataTable(
@@ -1653,5 +1672,85 @@ def _vista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int):
         html.Div("Solo incidenti con civico geocodificato sugli indirizzi OSM; palo, chilometrica, "
                  "descrizioni e civici non trovati sono trattati a parte (reports/"
                  "segmenti_qualita_localizzazione.xlsx)."),
+    ]
+    return fig, tabella, riep
+
+
+_COMB_METRICA = {"vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile (pedoni x5)"),
+                 "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "EPDO": ("EPDO", "EPDO")}
+
+
+def _vista_combinata(c: pd.DataFrame | None, classifica: str, top: int):
+    """Intersezioni (punti) e tratti di strada (linee) in un'unica classifica
+    su grandezze osservate (c01)."""
+    if c is None:
+        return (_figura_vuota("Classifiche combinate non trovate"),
+                _msg_placeholder("Eseguire c01_classifiche_combinate."), "")
+    classifica = classifica if classifica in _COMB_METRICA else "vulnerabile"
+    metrica, etichetta = _COMB_METRICA[classifica]
+    col = f"rango_{classifica}"
+    d = c[c[col].le(int(top or 100))].sort_values(col)
+    if d.empty:
+        return _figura_vuota("Nessun sito"), _msg_placeholder("Nessun sito."), ""
+    v = d[metrica].astype(float)
+    vmin, vmax = float(v.min()), float(v.max()) or 1.0
+    scala = ["#fde0c5", "#f6a67a", "#e0603f", "#b72a2a", "#8c1c2c"]
+
+    def colore(x):
+        t = (float(x) - vmin) / ((vmax - vmin) or 1)
+        return scala[min(int(t * len(scala)), len(scala) - 1)]
+
+    fig = go.Figure()
+    for _, r in d[d["tipo"] == "tratto di strada"].iloc[::-1].iterrows():
+        xy = r["coords"].tolist() if hasattr(r["coords"], "tolist") else r["coords"]
+        testo = (f"<b>{int(r[col])}. {r['sito']}</b><br>Tratto di strada, {r['lunghezza_m']:.0f} m<br>"
+                 f"{int(r['n_incidenti'])} incidenti ({int(r['n_pedoni'])} con pedoni)<br>{etichetta}: {r[metrica]:.0f}")
+        fig.add_trace(_ScatterMap(lat=[float(p[1]) for p in xy], lon=[float(p[0]) for p in xy], mode="lines",
+                                  line=dict(width=6, color=colore(r[metrica])), text=[testo] * len(xy),
+                                  hoverinfo="text", showlegend=False))
+    i = d[d["tipo"] == "intersezione"]
+    if len(i):
+        fig.add_trace(_ScatterMap(
+            lat=i["lat"], lon=i["lon"], mode="markers",
+            marker=dict(size=13, color=[colore(x) for x in i[metrica]]),
+            text=[f"<b>{int(r[col])}. {r['sito']}</b><br>{r['categoria']}<br>{int(r['n_incidenti'])} incidenti "
+                  f"({int(r['n_pedoni'])} con pedoni)<br>{etichetta}: {r[metrica]:.0f}"
+                  + (f"<br>Eccesso EPDO vulnerabile: {r['eccesso_EPDO_vulnerabile']:.0f}"
+                     if pd.notna(r['eccesso_EPDO_vulnerabile']) else "") for _, r in i.iterrows()],
+            hoverinfo="text", showlegend=False))
+    fig.add_trace(_ScatterMap(lat=d["lat"], lon=d["lon"], mode="markers",
+                              marker=dict(size=1, color=v, colorscale=[[k / 4, x] for k, x in enumerate(scala)],
+                                          cmin=vmin, cmax=vmax,
+                                          colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
+                                                        tickfont=dict(color=_TESTO))),
+                              hoverinfo="skip", showlegend=False))
+    fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
+                      **{_MAP_KEY: dict(style="carto-positron",
+                                        center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
+                                        zoom=10)})
+    colonne = [(col, "Pos."), ("sito", "Sito"), ("categoria", "Tipo"), ("n_incidenti", "Inc."),
+               ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"), ("EPDO_pedoni", "EPDO ped."),
+               ("EPDO_vulnerabile", "EPDO vuln."), ("eccesso_EPDO_vulnerabile", "Ecc. vuln. (solo incroci)"),
+               ("lunghezza_m", "Lungh. m"), ("verifica", "Verifica")]
+    tab = d[[x for x, _ in colonne]].round(1)
+    tabella = dash_table.DataTable(
+        data=tab.to_dict("records"), columns=[{"name": n, "id": x} for x, n in colonne],
+        page_size=25, sort_action="native", filter_action="native",
+        style_header={"backgroundColor": "#e5e7eb", "color": _TESTO, "fontWeight": "600",
+                      "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
+        style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
+                    "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px", "whiteSpace": "normal",
+                    "height": "auto"},
+        style_cell_conditional=[{"if": {"column_id": x}, "textAlign": "left"} for x in ["sito", "categoria"]]
+        + [{"if": {"column_id": "sito"}, "minWidth": "220px"}],
+        style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"', "column_id": "verifica"},
+                                 "color": "#8c1c2c"}],
+    )
+    riep = [
+        html.Div(f"Periodo: {d['periodo'].dropna().iloc[0] if d['periodo'].notna().any() else ''}"),
+        html.Div(f"{len(d)} siti: " + ", ".join(f"{k} {v}" for k, v in d["tipo"].value_counts().items())),
+        html.Div("Classifica su grandezze osservate: per i tratti di strada non c'e' un atteso, quindi "
+                 "l'eccesso EPDO vulnerabile e' disponibile solo per le intersezioni. Un tratto puo' essere "
+                 "lungo fino a 300 m, un incrocio e' un punto: i tratti raccolgono piu' incidenti per costruzione."),
     ]
     return fig, tabella, riep

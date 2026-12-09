@@ -240,8 +240,15 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
             if len(d):
                 seg[str(d["periodo"].iloc[0])] = d
                 log.info("Ambiti stradali %s: %d", d["periodo"].iloc[0], len(d))
+        comb = {}
+        for p_c in sorted((_RADICE / "data" / "processed").glob("classifiche_combinate*.parquet")):
+            d = pd.read_parquet(p_c)
+            if len(d):
+                comb[str(d["periodo"].dropna().iloc[0])] = d
+                log.info("Classifiche combinate %s: %d", d["periodo"].dropna().iloc[0], len(d))
         if classifiche is not None:
             classifiche["__segmenti__"] = seg
+            classifiche["__combinate__"] = comb
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

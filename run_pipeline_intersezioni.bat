@@ -41,10 +41,11 @@ REM i00: incidenti unificati 2019-2026 (storico + RSM).
 REM i01: intersezioni dalla rete OSM.
 REM i02: ricollocazione per via1/via2 e assegnazione alle intersezioni.
 REM i03: SPF, Empirical Bayes, priorita'.
+REM c01: classifiche combinate intersezioni + tratti di strada (utenti vulnerabili).
 REM t00: incidenti lungo le strade e geocodifica dei civici (indirizzi OSM). t01: ambiti lungo la via.
 REM i04: valutazione della calibrazione. i06: controllo dell'assegnazione con le coordinate affidabili. i05: lista e verifica.
 SET STEPS=src.s01_preparazione_rete src.i00_incidenti_unificati src.i01_intersezioni_osm src.i02_assegnazione_intersezioni src.t00_incidenti_segmenti
-SET STEPS_PERIODO=src.i03_spf_eb_intersezioni src.i04_valutazione_calibrazione src.i06_controllo_assegnazione src.i05_verifica_priorita src.t01_cluster_segmenti
+SET STEPS_PERIODO=src.i03_spf_eb_intersezioni src.i04_valutazione_calibrazione src.i06_controllo_assegnazione src.i05_verifica_priorita src.t01_cluster_segmenti src.c01_classifiche_combinate
 
 FOR %%S IN (%STEPS%) DO (
     echo.

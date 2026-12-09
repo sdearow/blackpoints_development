@@ -155,7 +155,11 @@ def main(config: dict[str, Any]) -> None:
     log.info("Ambiti: %d (incidenti negli ambiti %d su %d geocodificati)", len(amb),
              int(amb["n_incidenti"].sum()) if len(amb) else 0, len(inc))
 
+    # Utenti vulnerabili: pedoni pesati come nelle intersezioni (i03).
+    fattore = float(config.get("vulnerabili", {}).get("fattore_pedoni", 5))
+    amb["EPDO_vulnerabile"] = amb["EPDO"] + (fattore - 1) * amb["EPDO_pedoni"]
     for nome, ordine in [("incidenti", ["n_incidenti", "EPDO"]), ("EPDO", ["EPDO", "n_incidenti"]),
+                         ("vulnerabile", ["EPDO_vulnerabile", "EPDO"]),
                          ("pedoni_EPDO", ["EPDO_pedoni", "n_pedoni", "EPDO"]),
                          ("densita", ["incidenti_per_100m", "n_incidenti"])]:
         d = amb.sort_values(ordine, ascending=False, kind="stable")
@@ -176,7 +180,7 @@ def main(config: dict[str, Any]) -> None:
         con_periodo(RADICE_PROGETTO / "data" / "processed" / "classifiche_segmenti.parquet", periodo), index=False)
     rep = con_periodo(RADICE_PROGETTO / "reports" / "ambiti_segmenti.xlsx", periodo)
     with pd.ExcelWriter(rep) as xw:
-        for nome in ["incidenti", "EPDO", "pedoni_EPDO", "densita"]:
+        for nome in ["incidenti", "EPDO", "pedoni_EPDO", "vulnerabile", "densita"]:
             col = f"rango_{nome}"
             d = amb[amb[col].notna()].sort_values(col).drop(columns=["geometry", "coords"])
             d[[col] + [c for c in d.columns if c != col]].head(500).to_excel(xw, sheet_name=nome, index=False)
