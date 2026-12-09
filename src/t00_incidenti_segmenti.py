@@ -65,13 +65,57 @@ def _numero(civico) -> float:
     return float(m.group(1)) if m else np.nan
 
 
+def _indirizzi_da_pbf(percorso) -> pd.DataFrame:
+    """Civici (addr:street + addr:housenumber) da un estratto OSM .pbf (es.
+    BBBike Roma): nodi con la loro posizione, edifici e aree con il
+    baricentro dei vertici."""
+    import osmium
+
+    righe = []
+
+    class Lettore(osmium.SimpleHandler):
+        def _tieni(self, tags, lat, lon):
+            if "addr:housenumber" in tags and "addr:street" in tags:
+                righe.append((str(lat), str(lon), tags["addr:street"], tags["addr:housenumber"]))
+
+        def node(self, n):
+            if n.location.valid():
+                self._tieni(n.tags, n.location.lat, n.location.lon)
+
+        def way(self, w):
+            if "addr:housenumber" not in w.tags:
+                return
+            pts = [(nd.lat, nd.lon) for nd in w.nodes if nd.location.valid()]
+            if pts:
+                self._tieni(w.tags, sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
+    Lettore().apply_file(str(percorso), locations=True)
+    return pd.DataFrame(righe, columns=["lat", "lon", "street", "housenumber"])
+
+
 def carica_indirizzi(percorso, crs: str, idx: IndiceIncroci) -> pd.DataFrame:
     """Indirizzi OSM (addr:street, addr:housenumber) esportati da Overpass in
     CSV (``@id;@lat;@lon;addr:street;addr:housenumber``), proiettati e
     collegati alle vie della rete OSM per nome."""
+    import json
+
     import geopandas as gpd
-    ind = pd.read_csv(percorso, sep=";", dtype=str, keep_default_na=False)
-    ind.columns = [c.lstrip("@").replace("addr:", "") for c in ind.columns]
+    if str(percorso).lower().endswith(".pbf"):
+        ind = _indirizzi_da_pbf(percorso)
+    elif str(percorso).lower().endswith((".json", ".geojson")):
+        # JSON di Overpass (elements con lat/lon o center e tags).
+        el = json.load(open(percorso, encoding="utf-8")).get("elements", [])
+        ind = pd.DataFrame([{
+            "lat": str(e.get("lat", e.get("center", {}).get("lat", ""))),
+            "lon": str(e.get("lon", e.get("center", {}).get("lon", ""))),
+            "street": e.get("tags", {}).get("addr:street", ""),
+            "housenumber": e.get("tags", {}).get("addr:housenumber", ""),
+        } for e in el])
+        if ind.empty:
+            raise ValueError(f"{percorso}: nessun indirizzo (elements vuoto)")
+    else:
+        ind = pd.read_csv(percorso, sep=";", dtype=str, keep_default_na=False)
+        ind.columns = [c.lstrip("@").replace("addr:", "") for c in ind.columns]
     ind["civico"] = ind["housenumber"].map(_numero)
     ind = ind[ind["civico"].notna() & (ind["street"].str.strip() != "")
               & (ind["lat"] != "") & (ind["lon"] != "")].copy()
@@ -164,6 +208,9 @@ def main(config: dict[str, Any]) -> None:
 
     # Geocodifica dei civici sugli indirizzi OSM (geocoder locale).
     p_ind = RADICE_PROGETTO / config.get("segmenti", {}).get("indirizzi_osm", "data/raw/osm/indirizzi_roma.csv")
+    for alt in (p_ind.with_suffix(".json"), p_ind.with_name("Roma.osm.pbf")):
+        if not p_ind.exists() and alt.exists():
+            p_ind = alt
     if p_ind.exists():
         ind = carica_indirizzi(p_ind, config["crs"]["metrico"], idx)
         log.info("Indirizzi OSM: %d civici su %d vie", len(ind), ind["chiave"].nunique())
