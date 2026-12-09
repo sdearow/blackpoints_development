@@ -650,6 +650,8 @@ def tab_decisionale() -> html.Div:
 # =====================================================================
 
 CLASSIFICHE_SEG_DASH = [
+    {"label": " Eccesso EPDO (SPF dei segmenti)", "value": "eccesso_EPDO"},
+    {"label": " Utenti vulnerabili: eccesso EPDO con pedoni x5", "value": "eccesso_vulnerabile"},
     {"label": " Numero di incidenti", "value": "incidenti"},
     {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
     {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
@@ -658,7 +660,9 @@ CLASSIFICHE_SEG_DASH = [
 ]
 
 CLASSIFICHE_COMB_DASH = [
-    {"label": " Utenti vulnerabili: EPDO con pedoni x5", "value": "vulnerabile"},
+    {"label": " Utenti vulnerabili: eccesso EPDO con pedoni x5", "value": "eccesso_vulnerabile"},
+    {"label": " Eccesso EPDO", "value": "eccesso_EPDO"},
+    {"label": " Utenti vulnerabili: EPDO osservato con pedoni x5", "value": "vulnerabile"},
     {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
     {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
 ]

@@ -1481,9 +1481,9 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
     )
     def opzioni_classifica(tipo):
         if tipo == "segmenti":
-            return CLASSIFICHE_SEG_DASH, "incidenti", {"display": "none"}
+            return CLASSIFICHE_SEG_DASH, "eccesso_EPDO", {"display": "none"}
         if tipo == "combinate":
-            return CLASSIFICHE_COMB_DASH, "vulnerabile", {"display": "none"}
+            return CLASSIFICHE_COMB_DASH, "eccesso_vulnerabile", {"display": "none"}
         return CLASSIFICHE_DASH, "eccesso_EPDO", {}
 
     @app.callback(
@@ -1598,7 +1598,9 @@ def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) ->
                     filename=f"top{int(top or 100)}_{classifica}_{str(periodo).split(' ')[0]}.csv")
 
 
-_SEG_METRICA = {"incidenti": ("n_incidenti", "Incidenti"), "EPDO": ("EPDO", "EPDO"),
+_SEG_METRICA = {"eccesso_EPDO": ("excess_EPDO_i", "Eccesso EPDO"),
+                "eccesso_vulnerabile": ("excess_EPDO_vulnerabile", "Eccesso EPDO vulnerabile"),
+                "incidenti": ("n_incidenti", "Incidenti"), "EPDO": ("EPDO", "EPDO"),
                 "vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile"),
                 "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "densita": ("incidenti_per_100m", "Incidenti / 100 m")}
 
@@ -1649,7 +1651,8 @@ def _vista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int):
                                         zoom=10)})
     colonne = [(col, "Pos."), ("via", "Via"), ("civici", "Civici"), ("lunghezza_m", "Lungh. m"),
                ("n_incidenti", "Inc."), ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"),
-               ("EPDO_pedoni", "EPDO ped."), ("EPDO_vulnerabile", "EPDO vuln."),
+               ("EPDO_pedoni", "EPDO ped."), ("EPDO_vulnerabile", "EPDO vuln."), ("E_i", "Attesi"),
+               ("excess_EPDO_i", "Ecc. EPDO"), ("excess_EPDO_vulnerabile", "Ecc. vuln."),
                ("incidenti_per_100m", "Inc./100 m"), ("verifica", "Verifica")]
     colonne = [(c, n) for c, n in colonne if c in d.columns]
     tab = d[[c for c, _ in colonne]].round(1)
@@ -1676,7 +1679,9 @@ def _vista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int):
     return fig, tabella, riep
 
 
-_COMB_METRICA = {"vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile (pedoni x5)"),
+_COMB_METRICA = {"eccesso_vulnerabile": ("eccesso_EPDO_vulnerabile", "Eccesso EPDO vulnerabile"),
+                 "eccesso_EPDO": ("eccesso_EPDO", "Eccesso EPDO"),
+                 "vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile (pedoni x5)"),
                  "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "EPDO": ("EPDO", "EPDO")}
 
 
@@ -1686,7 +1691,7 @@ def _vista_combinata(c: pd.DataFrame | None, classifica: str, top: int):
     if c is None:
         return (_figura_vuota("Classifiche combinate non trovate"),
                 _msg_placeholder("Eseguire c01_classifiche_combinate."), "")
-    classifica = classifica if classifica in _COMB_METRICA else "vulnerabile"
+    classifica = classifica if classifica in _COMB_METRICA else "eccesso_vulnerabile"
     metrica, etichetta = _COMB_METRICA[classifica]
     col = f"rango_{classifica}"
     d = c[c[col].le(int(top or 100))].sort_values(col)
@@ -1730,7 +1735,8 @@ def _vista_combinata(c: pd.DataFrame | None, classifica: str, top: int):
                                         zoom=10)})
     colonne = [(col, "Pos."), ("sito", "Sito"), ("categoria", "Tipo"), ("n_incidenti", "Inc."),
                ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"), ("EPDO_pedoni", "EPDO ped."),
-               ("EPDO_vulnerabile", "EPDO vuln."), ("eccesso_EPDO_vulnerabile", "Ecc. vuln. (solo incroci)"),
+               ("EPDO_vulnerabile", "EPDO vuln."), ("atteso", "Attesi"), ("eccesso_EPDO", "Ecc. EPDO"),
+               ("eccesso_EPDO_vulnerabile", "Ecc. vuln."),
                ("lunghezza_m", "Lungh. m"), ("verifica", "Verifica")]
     tab = d[[x for x, _ in colonne]].round(1)
     tabella = dash_table.DataTable(
@@ -1749,8 +1755,8 @@ def _vista_combinata(c: pd.DataFrame | None, classifica: str, top: int):
     riep = [
         html.Div(f"Periodo: {d['periodo'].dropna().iloc[0] if d['periodo'].notna().any() else ''}"),
         html.Div(f"{len(d)} siti: " + ", ".join(f"{k} {v}" for k, v in d["tipo"].value_counts().items())),
-        html.Div("Classifica su grandezze osservate: per i tratti di strada non c'e' un atteso, quindi "
-                 "l'eccesso EPDO vulnerabile e' disponibile solo per le intersezioni. Un tratto puo' essere "
-                 "lungo fino a 300 m, un incrocio e' un punto: i tratti raccolgono piu' incidenti per costruzione."),
+        html.Div("Atteso: SPF delle intersezioni e SPF dei segmenti stradali (rete TomTom). Un tratto puo' "
+                 "essere lungo fino a 300 m, un incrocio e' un punto: nelle classifiche su valori osservati i "
+                 "tratti raccolgono piu' incidenti per costruzione; l'eccesso tiene conto della lunghezza."),
     ]
     return fig, tabella, riep
