@@ -277,7 +277,7 @@ def calibra_nb2(
     - ``coefficienti``: dict nome -> valore (covariate, intercetta)
     - ``p_values``: dict nome -> p-value
     - ``alpha``: sovradispersione NB2 stimata (Var(Y) = mu + alpha*mu^2)
-    - ``k``: ``1/alpha`` (parametro usato dall'Empirical Bayes)
+    - ``k``: ``alpha`` (parametro di sovradispersione usato dall'EB)
     - ``aic``, ``bic``: criteri informativi
     - ``n_siti``: numero di osservazioni nel fit
     - ``converged``: bool
@@ -337,7 +337,8 @@ def calibra_nb2(
 
     if risultato is None:
         # Fallback: dati senza sovradispersione apprezzabile -> GLM Poisson,
-        # k = inf (peso EB w -> 0 quando E*k -> inf, EB -> O: nessuno shrinkage).
+        # k ~ 0 (peso EB w = 1/(1+k*E) -> 1, EB -> E: senza eterogeneita'
+        # tra siti il conteggio osservato non aggiunge informazione).
         if start is None:
             log.warning("Calibrazione NB2 fallita e Poisson non disponibile")
             return {"converged": False, "n_siti": len(df_fit)}
@@ -356,7 +357,7 @@ def calibra_nb2(
             "coefficienti": coefficienti,
             "p_values": p_values,
             "alpha": 1e-6,
-            "k": 1.0 / 1e-6,
+            "k": 1e-6,
             "aic": float(poisson_fit.aic) if hasattr(poisson_fit, "aic") else None,
             "bic": None,
             "n_siti": int(len(df_fit)),
@@ -377,10 +378,11 @@ def calibra_nb2(
         p_values = {n: float("nan") for n in nomi}
     coefficienti = dict(zip(nomi, coef_array.tolist()))
 
-    # alpha: ultimo parametro. Per NB2: Var(Y) = mu + alpha*mu^2. Clip
-    # inferiore per evitare k -> inf (sovradispersione trascurabile).
+    # alpha: ultimo parametro. Per NB2: Var(Y) = mu + alpha*mu^2.
+    # Il k dell'Empirical Bayes (HSM, Hauer) e' lo stesso parametro di
+    # sovradispersione: w = 1/(1 + k*E) con k = alpha (NON 1/alpha).
     alpha = max(float(risultato.params[-1]), 1e-6)
-    k = 1.0 / alpha
+    k = alpha
 
     predetti = np.asarray(risultato.predict(X, offset=offset))
 

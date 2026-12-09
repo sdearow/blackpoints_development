@@ -31,6 +31,9 @@ import pandas as pd
 
 log = logging.getLogger("equity_utils")
 
+# numpy >= 2.0 rinomina trapz in trapezoid: supporta entrambe le versioni.
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
+
 
 # =====================================================================
 # Disuguaglianza distributiva (Lorenz / Gini / concentration index)
@@ -87,7 +90,7 @@ def gini(dotazione: np.ndarray, peso_pop: np.ndarray | None = None) -> float:
     if len(v) == 0 or v.sum() <= 0:
         return 0.0
     curva = curva_lorenz(dotazione, peso_pop)
-    area = float(np.trapezoid(curva["frac_dotazione"], curva["frac_pop"]))
+    area = float(_trapezoid(curva["frac_dotazione"], curva["frac_pop"]))
     return max(0.0, min(1.0, 1.0 - 2.0 * area))
 
 

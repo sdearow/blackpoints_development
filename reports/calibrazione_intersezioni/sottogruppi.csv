@@ -1,0 +1,64 @@
+categoria,sottogruppo,valore,n_siti,O,E,O/E,IC95,fuori_IC
+non_sem_locale,classe_bracci,4,3835,8606,8765.9,0.982,0.92-1.05,False
+non_sem_locale,classe_bracci,5+,2740,6522,6335.0,1.03,0.95-1.11,False
+non_sem_locale,classe_bracci,<=3,6181,3187,3138.2,1.016,0.96-1.07,False
+non_sem_locale,flusso_imputato,0.0,8051,15972,15888.7,1.005,0.96-1.05,False
+non_sem_locale,flusso_imputato,1.0,4705,2343,2350.4,0.997,0.93-1.06,False
+non_sem_locale,classe_min,locale,11911,17591,17476.2,1.007,0.96-1.05,False
+non_sem_locale,classe_min,servizio,837,714,757.0,0.943,0.78-1.11,False
+non_sem_locale,pgtu_max,0,12135,16058,15981.7,1.005,0.96-1.05,False
+non_sem_locale,pgtu_max,1,205,610,621.0,0.982,0.72-1.25,False
+non_sem_locale,pgtu_max,2,344,1536,1456.3,1.055,0.86-1.25,False
+non_sem_locale,pgtu_max,3,66,104,146.7,0.709,0.17-1.24,False
+non_sem_locale,rotatoria,0.0,12520,17994,17863.9,1.007,0.97-1.05,False
+non_sem_locale,rotatoria,1.0,236,321,375.2,0.856,0.56-1.15,False
+non_sem_locale,fermata_tpl,0.0,10802,14050,13780.2,1.02,0.97-1.07,False
+non_sem_locale,fermata_tpl,1.0,1954,4265,4458.9,0.957,0.86-1.05,False
+non_sem_locale,zona,< 3 km,1181,2522,2808.2,0.898,0.78-1.02,False
+non_sem_locale,zona,3-7 km,3162,6311,6628.0,0.952,0.88-1.03,False
+non_sem_locale,zona,7-12 km,3401,4537,4394.3,1.032,0.95-1.11,False
+non_sem_locale,zona,> 12 km,5012,4945,4408.5,1.122,1.05-1.19,True
+non_sem_locale,origine,osm,12756,18315,18239.1,1.004,0.96-1.05,False
+non_sem_principale,classe_bracci,4,1510,9094,9092.2,1.0,0.91-1.09,False
+non_sem_principale,classe_bracci,5+,2779,15463,16046.7,0.964,0.90-1.03,False
+non_sem_principale,classe_bracci,<=3,2254,7588,7399.3,1.025,0.95-1.10,False
+non_sem_principale,flusso_imputato,0.0,6097,31243,31599.8,0.989,0.94-1.03,False
+non_sem_principale,flusso_imputato,1.0,446,902,938.4,0.961,0.81-1.11,False
+non_sem_principale,classe_min,locale,5004,23684,23729.8,0.998,0.95-1.05,False
+non_sem_principale,classe_min,principale,193,541,545.7,0.991,0.73-1.25,False
+non_sem_principale,classe_min,secondaria,938,6316,6765.9,0.934,0.82-1.04,False
+non_sem_principale,classe_min,servizio,394,1464,1424.2,1.028,0.85-1.20,False
+non_sem_principale,pgtu_max,0,1759,4915,4929.1,0.997,0.92-1.08,False
+non_sem_principale,pgtu_max,1,2139,11738,11747.9,0.999,0.93-1.07,False
+non_sem_principale,pgtu_max,2,1439,8348,8376.6,0.997,0.91-1.09,False
+non_sem_principale,pgtu_max,3,1152,7053,7388.5,0.955,0.85-1.06,False
+non_sem_principale,pgtu_max,4,54,91,96.2,0.946,0.47-1.42,False
+non_sem_principale,rotatoria,0.0,6190,29573,29655.7,0.997,0.95-1.04,False
+non_sem_principale,rotatoria,1.0,353,2572,2882.5,0.892,0.71-1.07,False
+non_sem_principale,fermata_tpl,0.0,3882,17350,17448.2,0.994,0.94-1.05,False
+non_sem_principale,fermata_tpl,1.0,2661,14795,15090.0,0.98,0.91-1.05,False
+non_sem_principale,zona,< 3 km,775,5219,5962.4,0.875,0.76-0.99,True
+non_sem_principale,zona,3-7 km,1967,10395,10541.2,0.986,0.91-1.06,False
+non_sem_principale,zona,7-12 km,1968,9532,9633.7,0.989,0.91-1.07,False
+non_sem_principale,zona,> 12 km,1833,6999,6400.9,1.093,1.01-1.18,True
+non_sem_principale,origine,osm,6539,32136,32520.6,0.988,0.95-1.03,False
+semaforizzata,classe_bracci,4,200,3230,3319.6,0.973,0.85-1.10,False
+semaforizzata,classe_bracci,5+,815,19044,18974.9,1.004,0.94-1.07,False
+semaforizzata,classe_bracci,<=3,84,932,876.4,1.063,0.86-1.27,False
+semaforizzata,flusso_imputato,0.0,1087,23055,23056.1,1.0,0.94-1.06,False
+semaforizzata,classe_min,locale,677,11868,12033.4,0.986,0.92-1.06,False
+semaforizzata,classe_min,secondaria,296,8282,8311.7,0.996,0.89-1.10,False
+semaforizzata,classe_min,servizio,107,2434,2280.3,1.067,0.89-1.24,False
+semaforizzata,pgtu_max,0,88,971,956.6,1.015,0.81-1.22,False
+semaforizzata,pgtu_max,1,383,6705,6736.3,0.995,0.90-1.09,False
+semaforizzata,pgtu_max,2,243,4285,4290.7,0.999,0.88-1.12,False
+semaforizzata,pgtu_max,3,382,11208,11138.4,1.006,0.92-1.10,False
+semaforizzata,rotatoria,0.0,1076,22995,22940.4,1.002,0.95-1.06,False
+semaforizzata,rotatoria,1.0,23,211,230.5,0.916,0.54-1.29,False
+semaforizzata,fermata_tpl,0.0,573,12238,11967.4,1.023,0.95-1.10,False
+semaforizzata,fermata_tpl,1.0,526,10968,11203.5,0.979,0.90-1.06,False
+semaforizzata,zona,< 3 km,328,7043,6892.6,1.022,0.92-1.13,False
+semaforizzata,zona,3-7 km,467,9938,9980.7,0.996,0.91-1.08,False
+semaforizzata,zona,7-12 km,217,4489,4690.1,0.957,0.83-1.08,False
+semaforizzata,zona,> 12 km,87,1736,1607.4,1.08,0.89-1.27,False
+semaforizzata,origine,osm,1098,23188,23157.3,1.001,0.95-1.06,False

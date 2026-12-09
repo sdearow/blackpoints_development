@@ -1,0 +1,6 @@
+categoria,n_segmenti,incidenti,attesi,alpha,pearson_df,OE_decili,covariate,coefficienti
+EXTRAURBANA,2032,685,691.5,13.302,1.19,0.73 0.95 1.34 1.15 1.17 0.80 0.81 0.84 1.22 0.94,"log_tgm, log_lunghezza, v85_10, iqr_velocita_medio",const=-5.380; log_tgm=0.169; log_lunghezza=0.541; v85_10=-0.202; iqr_velocita_medio=-0.021
+IQ,6046,12137,12771.1,8.782,1.49,0.84 0.74 0.77 1.27 1.30 1.01 1.04 1.02 0.93 0.91,"log_tgm, log_lunghezza, v85_10, iqr_velocita_medio",const=-8.287; log_tgm=0.424; log_lunghezza=1.053; v85_10=-0.672; iqr_velocita_medio=0.081
+IZ,8953,9787,10173.3,4.266,1.3,0.59 0.87 1.20 0.95 1.06 1.24 1.00 0.97 0.96 0.90,"log_tgm, log_lunghezza, v85_10, iqr_velocita_medio",const=-9.192; log_tgm=0.419; log_lunghezza=1.079; v85_10=-0.453; iqr_velocita_medio=0.068
+LOCALE,31046,14920,16168.7,5.055,1.64,1.23 0.95 1.04 0.98 0.95 1.02 0.93 0.98 1.05 0.86,"log_tgm, log_lunghezza, v85_10, iqr_velocita_medio",const=-10.246; log_tgm=0.630; log_lunghezza=0.961; v85_10=-0.827; iqr_velocita_medio=0.137
+Q,13854,19777,19832.5,5.245,1.45,1.16 1.03 0.82 1.08 0.95 0.90 1.04 1.05 1.09 0.95,"log_tgm, log_lunghezza, v85_10, iqr_velocita_medio",const=-8.688; log_tgm=0.458; log_lunghezza=0.982; v85_10=-0.556; iqr_velocita_medio=0.072

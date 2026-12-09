@@ -51,6 +51,30 @@ def _extract_line_coords(geom) -> list[tuple[float, float]]:
     return []
 
 
+def _carica_intersezioni(gpkg_path: Path) -> pd.DataFrame:
+    """Modalita' intersezioni: layer ``siti`` di ``priorita_intersezioni.gpkg``
+    (pipeline i00-i03: un sito per incrocio, le piazze spezzate in piu' nodi
+    unite); ``intersezioni`` (un record per nodo) se ``siti`` manca."""
+    if not gpkg_path.exists():
+        raise FileNotFoundError(
+            f"{gpkg_path} non trovato: eseguire prima la pipeline delle "
+            "intersezioni (run_pipeline_intersezioni)."
+        )
+    import pyogrio
+    layers = {r[0] for r in pyogrio.list_layers(gpkg_path)}
+    layer = "siti" if "siti" in layers else "intersezioni"
+    log.info("Caricamento intersezioni da %s (layer %s)", gpkg_path, layer)
+    gdf = gpd.read_file(gpkg_path, layer=layer)
+    wgs = gdf.to_crs("EPSG:4326")
+    gdf["lon"] = wgs.geometry.x
+    gdf["lat"] = wgs.geometry.y
+    df = pd.DataFrame(gdf.drop(columns="geometry"))
+    df["toponimo"] = df["toponimo"].fillna("")
+    df["tipo_sito"] = "intersezione"
+    log.info("Intersezioni caricate: %d", len(df))
+    return df
+
+
 def _carica_dati(gpkg_path: Path) -> pd.DataFrame:
     """Carica segmenti e intersezioni, calcola centroidi/coordinate e unisce.
 
@@ -185,19 +209,65 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     if gpkg_path is None:
         gpkg_path = _RADICE / "data" / "processed" / "priorita_finale.gpkg"
 
-    df = _carica_dati(gpkg_path)
-    equita = _carica_equita(gpkg_path.parent)
-    scenari = _carica_scenari(gpkg_path.parent)
-    valutazioni = _carica_valutazioni(gpkg_path.parent)
+    from dashboard import layouts
+    from src.config import carica_config
+
+    config = carica_config()
+    cfg_dash = config.get("dashboard", {}) or {}
+    mostra_pss = bool(cfg_dash.get("mostra_moduli_pss", False))
+    solo_int = cfg_dash.get("modalita", "completa") == "intersezioni"
+    layouts.SOLO_INTERSEZIONI = solo_int
+
+    classifiche = None
+    if solo_int:
+        df = _carica_intersezioni(
+            _RADICE / config["intersezioni"]["paths"]["priorita"])
+        # Una tabella di classifiche per periodo di analisi (i05):
+        # classifiche_intersezioni.parquet (completo) e
+        # classifiche_intersezioni_<periodo>.parquet.
+        classifiche = {}
+        for p_cls in sorted((_RADICE / "data" / "processed").glob("classifiche_intersezioni*.parquet")):
+            d = pd.read_parquet(p_cls)
+            nome = str(d["periodo"].iloc[0]) if "periodo" in d and len(d) else p_cls.stem
+            classifiche[nome] = d
+            log.info("Classifiche %s: %d siti", nome, len(d))
+        classifiche = dict(sorted(classifiche.items(), key=lambda kv: not kv[0].startswith("completo"))) or None
+        layouts.PERIODI = list(classifiche) if classifiche else []
+        # Ambiti lungo le strade (t01), per periodo.
+        seg = {}
+        for p_seg in sorted((_RADICE / "data" / "processed").glob("classifiche_segmenti*.parquet")):
+            d = pd.read_parquet(p_seg)
+            if len(d):
+                seg[str(d["periodo"].iloc[0])] = d
+                log.info("Ambiti stradali %s: %d", d["periodo"].iloc[0], len(d))
+        comb = {}
+        for p_c in sorted((_RADICE / "data" / "processed").glob("classifiche_combinate*.parquet")):
+            d = pd.read_parquet(p_c)
+            if len(d):
+                comb[str(d["periodo"].dropna().iloc[0])] = d
+                log.info("Classifiche combinate %s: %d", d["periodo"].dropna().iloc[0], len(d))
+        if classifiche is not None:
+            classifiche["__segmenti__"] = seg
+            classifiche["__combinate__"] = comb
+    else:
+        df = _carica_dati(gpkg_path)
+    if mostra_pss:
+        equita = _carica_equita(gpkg_path.parent)
+        scenari = _carica_scenari(gpkg_path.parent)
+        valutazioni = _carica_valutazioni(gpkg_path.parent)
+    else:
+        log.info("Moduli PSS (equita', scenari, valutazione) nascosti "
+                 "(config: dashboard.mostra_moduli_pss = false)")
+        equita = scenari = valutazioni = None
 
     app = Dash(
         __name__,
         title="Black Point Roma",
         suppress_callback_exceptions=True,
     )
-    app.layout = costruisci_layout()
+    app.layout = costruisci_layout(mostra_moduli_pss=mostra_pss)
     registra_callbacks(app, df, equita=equita, scenari=scenari,
-                       valutazioni=valutazioni)
+                       valutazioni=valutazioni, classifiche=classifiche)
     return app
 
 
