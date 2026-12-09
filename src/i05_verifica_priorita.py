@@ -330,8 +330,9 @@ def main(config: dict[str, Any]) -> None:
         iv["incidenti_anno_dopo"] = dopo
         iv["anni_dopo"] = anni_dopo
         iv = iv.merge(pr[["id_int", "rango", "toponimo", "n_incidenti"]], on="id_int", how="left")
-        per_int = iv.dropna(subset=["id_int"]).groupby("id_int").apply(
-            lambda g: "; ".join(f"{s} {d}".strip() for s, d in zip(g["stato"], g["data_fine_lavori"])))
+        ivd = iv.dropna(subset=["id_int"])
+        per_int = (ivd["stato"].fillna("").astype(str) + " " + ivd["data_fine_lavori"].fillna("").astype(str)) \
+            .str.strip().groupby(ivd["id_int"]).agg("; ".join)
         log.info("Interventi: %d, collegati %d, nella lista %d", len(iv), int(iv["id_int"].notna().sum()),
                  int(iv["in_lista"].sum()))
     else:

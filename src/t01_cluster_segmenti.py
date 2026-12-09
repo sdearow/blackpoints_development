@@ -167,7 +167,7 @@ def main(config: dict[str, Any]) -> None:
             d = d[d["EPDO_pedoni"] > 0]
         amb[f"rango_{nome}"] = amb["id_ambito"].map(dict(zip(d["id_ambito"], range(1, len(d) + 1))))
     wgs = amb.to_crs("EPSG:4326")
-    c = wgs.geometry.interpolate(0.5, normalized=True)
+    c = amb.geometry.interpolate(0.5, normalized=True).to_crs("EPSG:4326")
     amb["lat"], amb["lon"] = c.y.round(6).to_numpy(), c.x.round(6).to_numpy()
     amb["coords"] = [list(map(list, np.round(np.asarray(g.coords)[:, :2], 6))) for g in wgs.geometry]
     amb["periodo"] = f"{periodo} ({inizio.date()} - {fine.date()})"

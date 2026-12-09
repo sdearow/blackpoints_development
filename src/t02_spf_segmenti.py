@@ -87,6 +87,34 @@ def aggancia(inc: pd.DataFrame, seg: gpd.GeoDataFrame, idx: IndiceIncroci) -> pd
     return out, chiave_seg
 
 
+def costruisci_rete_segmenti(config: dict[str, Any]):
+    """Segmenti omogenei della rete TomTom (stessa procedura di s02, senza
+    l'abbinamento degli incidenti): catene di archi con lo stesso toponimo e
+    TGM simile, interrotte agli incroci, spezzate oltre la lunghezza massima.
+    Salva ``paths.interim.segmenti``. Serve quando la pipeline delle
+    intersezioni gira senza s02."""
+    from src.s02_matching import (costruisci_nodi, costruisci_segmenti, estrai_endpoint_archi,
+                                  estrai_intersezioni, salva_segmenti)
+    m = config["matching"]
+    rete = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["rete_tomtom_prep"], layer="rete_prep")
+    tol = float(m.get("tolleranza_nodo", 0.5))
+    inter, archi_nodi = estrai_intersezioni(
+        rete, tolleranza_m=tol, filtra_falsi_incroci=m.get("filtra_falsi_incroci", True),
+        raggio_cluster_intersezioni_m=float(m.get("raggio_cluster_intersezioni", 30.0)),
+        raggio_toponimi_m=float(m.get("raggio_toponimi_intersezione", 20.0)))
+    nodi, _ = costruisci_nodi(estrai_endpoint_archi(rete), tolleranza_m=tol)
+    seg, _ = costruisci_segmenti(
+        rete, df_archi_nodi=archi_nodi, df_nodi=nodi,
+        soglia_var_tgm=float(m["soglia_variazione_tgm_segmento"]),
+        lung_min=float(m["lunghezza_min_segmento"]), lung_max=float(m["lunghezza_max_segmento"]),
+        id_nodi_intersezione=set(inter["id_nodo"].tolist()))
+    seg["has_semaforo_isolato"] = False
+    out = RADICE_PROGETTO / config["paths"]["interim"]["segmenti"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    salva_segmenti(seg, out)
+    log.info("Segmenti omogenei TomTom costruiti: %d", len(seg))
+
+
 def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -99,7 +127,11 @@ def main(config: dict[str, Any]) -> None:
     n_anni = ((fine - inizio).days + 1) / 365.25
     inc = tut[tut["data"].between(inizio, fine) & tut["usabile_black_spot"].fillna(False).astype(bool)].copy()
 
-    seg = gpd.read_file(RADICE_PROGETTO / config["paths"]["interim"]["segmenti"]).to_crs(crs)
+    p_seg = RADICE_PROGETTO / config["paths"]["interim"]["segmenti"]
+    if not p_seg.exists():
+        log.info("Segmenti omogenei non trovati (%s): li costruisco dalla rete TomTom", p_seg)
+        costruisci_rete_segmenti(config)
+    seg = gpd.read_file(p_seg).to_crs(crs)
     seg = seg[~seg["is_extraurbana_altri_enti"].fillna(False).astype(bool)].reset_index(drop=True)
     osm = carica_osm(RADICE_PROGETTO / config["intersezioni"]["rete_osm"], crs)
     idx = IndiceIncroci(osm, col_nome="nome", tutti_i_vertici=True)
