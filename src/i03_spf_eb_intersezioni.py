@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import RADICE_PROGETTO, carica_config
+from src.periodo import con_periodo, date_periodo
 from src.s03_spf import calibra_nb2
 from src.s04_empirical_bayes import arricchisci_con_eb_epdo
 from src.s05_indice_composito import assembla_priorita, riassumi_priorita
@@ -412,9 +413,10 @@ def main(config: dict[str, Any]) -> None:
     cfg = config["intersezioni"]
     inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"])
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
-    inizio = pd.Timestamp(cfg["data_inizio"])
-    fine = pd.Timestamp(cfg["data_fine"]) if cfg.get("data_fine") else inc["data"].max()
+    periodo, inizio, fine = date_periodo(config, inc["data"].max())
+    inc = inc[inc["data"].between(inizio, fine)]
     n_anni = ((fine - inizio).days + 1) / 365.25
+    log.info("Periodo di analisi: %s", periodo)
     log.info("Periodo %s -> %s (%.2f anni)", inizio.date(), fine.date(), n_anni)
 
     df = prepara_dataset(inter, inc, n_anni, config)
@@ -467,7 +469,7 @@ def main(config: dict[str, Any]) -> None:
     log.info("Nodi uniti (piazze, stesse vie): %d siti da %d nodi (entro %.0f m); siti totali %d. Primi 200: %d piazze",
              len(piazze), int(piazze["n_nodi"].sum()), raggio, len(siti),
              int((siti.nlargest(200, "ICP")["n_nodi"] > 1).sum()))
-    out = RADICE_PROGETTO / cfg["paths"]["priorita"]
+    out = con_periodo(RADICE_PROGETTO / cfg["paths"]["priorita"], periodo)
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():
         out.unlink()
@@ -475,9 +477,9 @@ def main(config: dict[str, Any]) -> None:
         out, driver="GPKG", layer="intersezioni")
     gpd.GeoDataFrame(siti, geometry="geometry", crs=inter.crs).to_file(
         out, driver="GPKG", layer="siti")
-    with open(RADICE_PROGETTO / cfg["paths"]["spf"], "wb") as fh:
+    with open(con_periodo(RADICE_PROGETTO / cfg["paths"]["spf"], periodo), "wb") as fh:
         pickle.dump({c: {k: v for k, v in m.items() if k != "predetti"} for c, m in modelli.items()}, fh)
-    rep = RADICE_PROGETTO / "reports" / "diagnostica_spf_intersezioni.csv"
+    rep = con_periodo(RADICE_PROGETTO / "reports" / "diagnostica_spf_intersezioni.csv", periodo)
     diag.to_csv(rep, index=False)
     log.info("Salvati %s, %s", out, rep)
 

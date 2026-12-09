@@ -222,10 +222,17 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     if solo_int:
         df = _carica_intersezioni(
             _RADICE / config["intersezioni"]["paths"]["priorita"])
-        p_cls = _RADICE / "data" / "processed" / "classifiche_intersezioni.parquet"
-        if p_cls.exists():
-            classifiche = pd.read_parquet(p_cls)
-            log.info("Classifiche: %d siti", len(classifiche))
+        # Una tabella di classifiche per periodo di analisi (i05):
+        # classifiche_intersezioni.parquet (completo) e
+        # classifiche_intersezioni_<periodo>.parquet.
+        classifiche = {}
+        for p_cls in sorted((_RADICE / "data" / "processed").glob("classifiche_intersezioni*.parquet")):
+            d = pd.read_parquet(p_cls)
+            nome = str(d["periodo"].iloc[0]) if "periodo" in d and len(d) else p_cls.stem
+            classifiche[nome] = d
+            log.info("Classifiche %s: %d siti", nome, len(d))
+        classifiche = dict(sorted(classifiche.items(), key=lambda kv: not kv[0].startswith("completo"))) or None
+        layouts.PERIODI = list(classifiche) if classifiche else []
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

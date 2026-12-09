@@ -39,6 +39,7 @@ import pandas as pd
 from scipy.stats import binomtest
 
 from src.config import RADICE_PROGETTO, carica_config
+from src.periodo import con_periodo, date_periodo
 
 log = logging.getLogger("i05_verifica_priorita")
 
@@ -257,7 +258,9 @@ def main(config: dict[str, Any]) -> None:
     cfg = config["intersezioni"]
     n_top = int(cfg.get("n_verifica", 200))
     # Siti: piazze con piu' nodi unite (i03, layer "siti").
-    pr = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["priorita"], layer="siti")
+    inc_tutti = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
+    periodo, inizio_p, fine_p = date_periodo(config, inc_tutti["data"].max())
+    pr = gpd.read_file(con_periodo(RADICE_PROGETTO / cfg["paths"]["priorita"], periodo), layer="siti")
     tutte = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"])
     nodo_sito, nodi_sito = {}, {}
     for s, nodi in zip(pr["id_int"], pr["id_nodi"].astype(str)):
@@ -266,14 +269,19 @@ def main(config: dict[str, Any]) -> None:
         for n in ns:
             nodo_sito[n] = s
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
-    inc = inc[(inc["esito"] == "assegnato") & inc["id_int"].isin(nodo_sito)].copy()
+    inc = inc[(inc["esito"] == "assegnato") & inc["id_int"].isin(nodo_sito)
+              & inc["data"].between(inizio_p, fine_p)].copy()
     xy_nodo = tutte.set_index("id_int").geometry
     inc["xn"] = inc["id_int"].map(xy_nodo.x)
     inc["yn"] = inc["id_int"].map(xy_nodo.y)
     inc["id_nodo"] = inc["id_int"]
     inc["id_int"] = inc["id_int"].map(nodo_sito)
-    inizio = pd.Timestamp(cfg["data_inizio"])
-    fine = inc["data"].max()
+    inizio, fine = inizio_p, fine_p
+    # Andamento: dal 2023 contro prima; per periodi che iniziano dopo,
+    # seconda meta' del periodo contro prima meta'.
+    taglio = pd.Timestamp("2023-01-01")
+    if inizio >= taglio - pd.DateOffset(years=1):
+        taglio = (inizio + (fine - inizio) / 2).normalize()
 
     # Classifiche (siti, non nodi). L'ICP non serve a ordinare: e'
     # normalizzato al 99° percentile e vale 100 per circa 200 siti.
@@ -294,7 +302,7 @@ def main(config: dict[str, Any]) -> None:
     anni = inc[inc["id_int"].isin(ids)].pivot_table(index="id_int", columns="anno", values="id_incidente",
                                                      aggfunc="size", fill_value=0)
     anni.columns = [f"inc_{a}" for a in anni.columns]
-    trend, livello = andamento(inc, pr["id_int"], pd.Timestamp("2023-01-01"), inizio, fine)
+    trend, livello = andamento(inc, pr["id_int"], taglio, inizio, fine)
     log.info("Variazione media della rete (tasso dal 2023 / 2019-2022): %.2f", livello)
     ctrl = controlli_posizione(top, inc[inc["id_int"].isin(ids)], tutte, trend, nodi_sito)
 
@@ -338,7 +346,7 @@ def main(config: dict[str, Any]) -> None:
     out = out.join(anni, on="id_int").join(trend, on="id_int").join(ctrl, on="id_int")
     out["intervento"] = out["id_int"].map(per_int).fillna("")
     # Controllo dell'assegnazione con le coordinate affidabili (step i06).
-    ctrl_path = RADICE_PROGETTO / "reports" / "controllo_assegnazione.xlsx"
+    ctrl_path = con_periodo(RADICE_PROGETTO / "reports" / "controllo_assegnazione.xlsx", periodo)
     if ctrl_path.exists():
         c6 = pd.read_excel(ctrl_path, sheet_name="siti").set_index("id_sito")
         cols6 = ["affidabili_assegnati", "affidabili_coerenti", "quota_coerenti",
@@ -356,7 +364,7 @@ def main(config: dict[str, Any]) -> None:
               .merge(top[["id_int", "rango", "toponimo"]], on="id_int")
               .sort_values(["rango", "incidenti"], ascending=[True, False], na_position="last"))
 
-    rep = RADICE_PROGETTO / "reports" / "verifica_priorita_intersezioni.xlsx"
+    rep = con_periodo(RADICE_PROGETTO / "reports" / "verifica_priorita_intersezioni.xlsx", periodo)
     with pd.ExcelWriter(rep) as xw:
         for nome, *_ in CLASSIFICHE:
             col = f"rango_{nome}"
@@ -366,7 +374,9 @@ def main(config: dict[str, Any]) -> None:
         if len(iv):
             iv.to_excel(xw, sheet_name="interventi", index=False)
         pd.DataFrame(LEGENDA, columns=["colonna", "significato"]).to_excel(xw, sheet_name="legenda", index=False)
-    out.to_parquet(RADICE_PROGETTO / "data" / "processed" / "classifiche_intersezioni.parquet", index=False)
+    out["periodo"] = f"{periodo} ({inizio.date()} - {fine.date()})"
+    out.to_parquet(con_periodo(RADICE_PROGETTO / "data" / "processed" / "classifiche_intersezioni.parquet",
+                               periodo), index=False)
     log.info("Siti in almeno una classifica: %d", len(out))
     log.info("Siti verificati %d: %s | da controllare %d | andamento %s | con intervento %d",
              len(out), out["spf_categoria"].value_counts().to_dict(), int((out["verifica"] != "ok").sum()),

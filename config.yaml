@@ -424,6 +424,14 @@ intersezioni:
   incidenti_rsm_dir: "data/raw/incidenti_rsm"
   incidenti_rsm_glob: "*.csv"
   rete_osm: "data/raw/osm/rete_osm_Roma.geojson"
+  # Periodi di analisi (step i03-i06; i00-i02 usano tutto da data_inizio).
+  # Il periodo attivo e' "periodo" o la variabile d'ambiente BP_PERIODO.
+  # I risultati dei periodi diversi da "completo" hanno il nome del periodo
+  # in coda al file (es. priorita_intersezioni_ultimi_3_anni.gpkg).
+  periodo: completo
+  periodi:
+    completo: {data_inizio: "2019-01-01", data_fine: null}
+    ultimi_3_anni: {ultimi_anni: 3}
   # Fermate TPL attive (ATAC, febbraio 2025): fermata entro raggio_fermate_m.
   fermate_tpl: "data/raw/fermate_tpl/ATAC_FEB25_STOP.shp"
   raggio_fermate_m: 50

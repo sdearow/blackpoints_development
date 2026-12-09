@@ -26,6 +26,8 @@ ORDINE_FASCE = ["monitoraggio", "bassa", "media", "alta", "altissima"]
 # controlli relativi ai segmenti restano nel layout (i callback li usano)
 # ma nascosti, e i selettori di tipo sito sono fissati su "intersezione".
 SOLO_INTERSEZIONI = False
+# Periodi di analisi con classifiche disponibili (impostato da app.crea_app).
+PERIODI: list[str] = []
 
 
 def _se_segmenti(stile: dict) -> dict:
@@ -36,15 +38,20 @@ def _se_segmenti(stile: dict) -> dict:
 def _tipo_default() -> str:
     return "intersezione" if SOLO_INTERSEZIONI else "segmento"
 
+# Tema chiaro: bianco e grigio con dettagli rosso scuro (Roma Servizi per la
+# Mobilita').
+ROSSO_RSM = "#8c1c2c"
+
 STILE_CARD = {
-    "backgroundColor": "#1e1e2e",
+    "backgroundColor": "#ffffff",
+    "border": "1px solid #e5e7eb",
     "borderRadius": "8px",
     "padding": "16px",
     "marginBottom": "12px",
 }
 
 STILE_TITOLO_CARD = {
-    "color": "#cdd6f4",
+    "color": ROSSO_RSM,
     "fontSize": "13px",
     "fontWeight": "600",
     "textTransform": "uppercase",
@@ -69,7 +76,7 @@ def _legenda_fasce() -> html.Div:
                             "marginRight": "6px",
                         }
                     ),
-                    html.Span(fascia.capitalize(), style={"color": "#cdd6f4", "fontSize": "12px"}),
+                    html.Span(fascia.capitalize(), style={"color": "#1f2937", "fontSize": "12px"}),
                 ],
                 style={"display": "flex", "alignItems": "center", "marginBottom": "4px"},
             )
@@ -91,7 +98,7 @@ def _pannello_filtri() -> html.Div:
                         ],
                         value=(["intersezione"] if SOLO_INTERSEZIONI
                                else ["segmento", "intersezione"]),
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -108,7 +115,7 @@ def _pannello_filtri() -> html.Div:
                             {"label": " Non semaforizzate", "value": "non_semaforizzata"},
                         ],
                         value="tutte",
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -124,7 +131,7 @@ def _pannello_filtri() -> html.Div:
                             {"label": " Solo HIN", "value": "hin"},
                         ],
                         value="tutta",
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -137,7 +144,7 @@ def _pannello_filtri() -> html.Div:
                         id="filtro-fascia",
                         options=[{"label": f" {f.capitalize()}", "value": f} for f in ORDINE_FASCE],
                         value=ORDINE_FASCE,
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -157,7 +164,7 @@ def _pannello_filtri() -> html.Div:
                             {"label": " Hotspot NKDE", "value": "nkde_max"},
                         ]),
                         value="ICP",
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -211,7 +218,7 @@ def _pannello_dettaglio() -> html.Div:
                 children=[
                     html.P(
                         "Seleziona un sito sulla mappa per vedere il dettaglio.",
-                        style={"color": "#6c7086", "fontStyle": "italic", "fontSize": "14px"},
+                        style={"color": "#6b7280", "fontStyle": "italic", "fontSize": "14px"},
                     )
                 ],
                 style=STILE_CARD,
@@ -246,7 +253,7 @@ def tab_mappa() -> html.Div:
             _pannello_dettaglio(),
         ],
         style={"display": "flex", "gap": "12px", "padding": "12px",
-               "backgroundColor": "#181825"},
+               "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -269,7 +276,7 @@ def tab_spf() -> html.Div:
                                     {"label": " Intersezioni", "value": "intersezione"},
                                 ],
                                 value=_tipo_default(),
-                                labelStyle={"display": "inline-block", "color": "#cdd6f4",
+                                labelStyle={"display": "inline-block", "color": "#1f2937",
                                             "fontSize": "13px", "marginRight": "16px"},
                                 inputStyle={"marginRight": "6px"},
                             ),
@@ -283,7 +290,7 @@ def tab_spf() -> html.Div:
                                 id="spf-categoria",
                                 placeholder="Tutte le categorie",
                                 multi=True,
-                                style={"backgroundColor": "#313244", "color": "#cdd6f4"},
+                                style={"backgroundColor": "#e5e7eb", "color": "#1f2937"},
                             ),
                         ],
                         style={**STILE_CARD, "display": "inline-block", "minWidth": "300px",
@@ -334,7 +341,7 @@ def tab_spf() -> html.Div:
                 style={"display": "flex", "gap": "12px"},
             ),
         ],
-        style={"padding": "12px", "backgroundColor": "#181825"},
+        style={"padding": "12px", "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -355,7 +362,7 @@ def tab_eb() -> html.Div:
                             {"label": " Intersezioni", "value": "intersezione"},
                         ],
                         value=_tipo_default(),
-                        labelStyle={"display": "inline-block", "color": "#cdd6f4",
+                        labelStyle={"display": "inline-block", "color": "#1f2937",
                                     "fontSize": "13px", "marginRight": "16px"},
                         inputStyle={"marginRight": "6px"},
                     ),
@@ -401,17 +408,17 @@ def tab_eb() -> html.Div:
                                 page_size=15,
                                 sort_action="native",
                                 style_header={
-                                    "backgroundColor": "#313244",
-                                    "color": "#cdd6f4",
+                                    "backgroundColor": "#e5e7eb",
+                                    "color": "#1f2937",
                                     "fontWeight": "600",
                                     "fontSize": "11px",
                                     "border": "none",
                                 },
                                 style_cell={
-                                    "backgroundColor": "#1e1e2e",
-                                    "color": "#cdd6f4",
+                                    "backgroundColor": "#ffffff",
+                                    "color": "#1f2937",
                                     "fontSize": "11px",
-                                    "border": "1px solid #313244",
+                                    "border": "1px solid #e5e7eb",
                                     "padding": "4px 8px",
                                 },
                             ),
@@ -422,7 +429,7 @@ def tab_eb() -> html.Div:
                 style={"display": "flex", "gap": "12px"},
             ),
         ],
-        style={"padding": "12px", "backgroundColor": "#181825"},
+        style={"padding": "12px", "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -433,7 +440,7 @@ def tab_eb() -> html.Div:
 def _slider_peso(id_slider: str, label: str, valore: float) -> html.Div:
     return html.Div(
         [
-            html.Label(label, style={"color": "#cdd6f4", "fontSize": "13px",
+            html.Label(label, style={"color": "#1f2937", "fontSize": "13px",
                                      "fontWeight": "600", "marginBottom": "4px"}),
             dcc.Slider(
                 id=id_slider,
@@ -455,17 +462,17 @@ def tab_sensitivita() -> html.Div:
                 [
                     html.P("Filtri", style=STILE_TITOLO_CARD),
                     html.Label("Categoria stradale (segmenti)",
-                               style=_se_segmenti({"color": "#cdd6f4", "fontSize": "12px",
+                               style=_se_segmenti({"color": "#1f2937", "fontSize": "12px",
                                                    "fontWeight": "600"})),
                     dcc.Dropdown(
                         id="sens-filtro-categoria",
                         placeholder="Tutte le categorie",
                         multi=True,
-                        style=_se_segmenti({"backgroundColor": "#313244", "color": "#cdd6f4",
+                        style=_se_segmenti({"backgroundColor": "#e5e7eb", "color": "#1f2937",
                                             "marginBottom": "12px", "marginTop": "4px"}),
                     ),
                     html.Label("Tipo intersezione",
-                               style={"color": "#cdd6f4", "fontSize": "12px",
+                               style={"color": "#1f2937", "fontSize": "12px",
                                       "fontWeight": "600"}),
                     dcc.RadioItems(
                         id="sens-filtro-int",
@@ -475,7 +482,7 @@ def tab_sensitivita() -> html.Div:
                             {"label": " Non semaforizzate", "value": "non_semaforizzata"},
                         ],
                         value="tutte",
-                        labelStyle={"display": "block", "color": "#cdd6f4",
+                        labelStyle={"display": "block", "color": "#1f2937",
                                     "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                         style={"marginTop": "4px"},
@@ -516,12 +523,12 @@ def tab_sensitivita() -> html.Div:
                     html.Div(_slider_peso("peso-D", "D — Dispersione velocita'", 0.00),
                              style=_se_segmenti({})),
                     html.Div(id="pesi-normalizzati",
-                             style={"color": "#a6adc8", "fontSize": "12px",
+                             style={"color": "#4b5563", "fontSize": "12px",
                                     "marginTop": "8px"}),
                     html.Div(
                         [
                             html.Span("Spearman rho vs default — ",
-                                      style={"color": "#a6adc8", "fontSize": "12px"}),
+                                      style={"color": "#4b5563", "fontSize": "12px"}),
                             html.Span(id="sens-rho-seg",
                                       style=_se_segmenti({"fontSize": "12px",
                                                           "fontWeight": "700"})),
@@ -557,7 +564,7 @@ def tab_sensitivita() -> html.Div:
     return html.Div(
         [colonna_sinistra, colonna_destra],
         style={"display": "flex", "gap": "12px",
-               "padding": "12px", "backgroundColor": "#181825"},
+               "padding": "12px", "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -596,7 +603,7 @@ def tab_decisionale() -> html.Div:
                         id="dec-filtro-categoria",
                         placeholder="Tutte le categorie (classifica globale)",
                         multi=True,
-                        style={"backgroundColor": "#313244", "color": "#cdd6f4"},
+                        style={"backgroundColor": "#e5e7eb", "color": "#1f2937"},
                     ),
                 ],
                 style={**STILE_CARD, "maxWidth": "500px"},
@@ -610,31 +617,31 @@ def tab_decisionale() -> html.Div:
                         sort_action="native",
                         filter_action="native",
                         style_header={
-                            "backgroundColor": "#313244",
-                            "color": "#cdd6f4",
+                            "backgroundColor": "#e5e7eb",
+                            "color": "#1f2937",
                             "fontWeight": "600",
                             "fontSize": "12px",
                             "border": "none",
                         },
                         style_cell={
-                            "backgroundColor": "#1e1e2e",
-                            "color": "#cdd6f4",
+                            "backgroundColor": "#ffffff",
+                            "color": "#1f2937",
                             "fontSize": "12px",
-                            "border": "1px solid #313244",
+                            "border": "1px solid #e5e7eb",
                             "padding": "6px 10px",
                         },
                         style_data_conditional=[
                             {"if": {"filter_query": '{fascia_priorita} = "altissima"'},
-                             "backgroundColor": "#3b0000", "color": "#ff8080"},
+                             "backgroundColor": "#fbe9eb", "color": "#8c1c2c"},
                             {"if": {"filter_query": '{fascia_priorita} = "alta"'},
-                             "backgroundColor": "#3b1a1a"},
+                             "backgroundColor": "#fdf2f3"},
                         ],
                     ),
                 ],
                 style=STILE_CARD,
             ),
         ],
-        style={"padding": "12px", "backgroundColor": "#181825"},
+        style={"padding": "12px", "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -651,7 +658,7 @@ CLASSIFICHE_DASH = [
 
 
 def tab_classifiche() -> html.Div:
-    stile_label = {"display": "block", "color": "#cdd6f4", "fontSize": "13px",
+    stile_label = {"display": "block", "color": "#1f2937", "fontSize": "13px",
                    "marginBottom": "4px"}
     return html.Div(
         [
@@ -668,12 +675,16 @@ def tab_classifiche() -> html.Div:
                     ),
                     html.Div(
                         [
-                            html.P("Primi X siti", style=STILE_TITOLO_CARD),
+                            html.P("Periodo dei dati", style=STILE_TITOLO_CARD),
+                            dcc.Dropdown(id="cls-periodo",
+                                         options=[{"label": p, "value": p} for p in PERIODI],
+                                         value=PERIODI[0] if PERIODI else None, clearable=False),
+                            html.P("Primi X siti", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
                             dcc.Input(id="cls-top", type="number", min=1, max=500, step=1, value=100,
                                       debounce=True,
                                       style={"width": "100px", "fontSize": "15px", "padding": "6px",
-                                             "backgroundColor": "#313244", "color": "#cdd6f4",
-                                             "border": "1px solid #45475a", "borderRadius": "6px"}),
+                                             "backgroundColor": "#e5e7eb", "color": "#1f2937",
+                                             "border": "1px solid #d1d5db", "borderRadius": "6px"}),
                             html.P("Categoria", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
                             dcc.Checklist(
                                 id="cls-categoria",
@@ -688,10 +699,10 @@ def tab_classifiche() -> html.Div:
                     html.Div(
                         [
                             html.P("Riepilogo", style=STILE_TITOLO_CARD),
-                            html.Div(id="cls-riepilogo", style={"color": "#cdd6f4", "fontSize": "13px"}),
+                            html.Div(id="cls-riepilogo", style={"color": "#1f2937", "fontSize": "13px"}),
                             html.Button("Scarica la lista (CSV)", id="cls-scarica",
                                         style={"marginTop": "12px", "padding": "8px 12px",
-                                               "backgroundColor": "#89b4fa", "color": "#11111b",
+                                               "backgroundColor": "#8c1c2c", "color": "#ffffff",
                                                "border": "none", "borderRadius": "6px",
                                                "fontWeight": "600", "cursor": "pointer"}),
                             dcc.Download(id="cls-download"),
@@ -721,11 +732,12 @@ def tab_classifiche() -> html.Div:
                 "spezzato (carreggiate separate) uniti. EPDO: mortale 12, ferito 3, solo "
                 "danni 1. Eccesso: incidenti oltre l'atteso del modello per incroci simili. "
                 "'Da controllare': localizzazione o assegnazione degli incidenti da verificare "
-                "(step i05/i06). Periodo gennaio 2019 - ultimo dato disponibile.",
-                style={"color": "#6c7086", "fontSize": "12px", "padding": "0 4px"},
+                "(step i05/i06). Il periodo dei dati si sceglie in alto: i periodi sono definiti "
+                "in config.yaml (intersezioni.periodi).",
+                style={"color": "#6b7280", "fontSize": "12px", "padding": "0 4px"},
             ),
         ],
-        style={"padding": "12px", "backgroundColor": "#181825"},
+        style={"padding": "12px", "backgroundColor": "#f3f4f6"},
     )
 
 
@@ -740,10 +752,10 @@ def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
     (Equita', Scenari, Valutazione). Default False: la dashboard mostra
     solo l'identificazione dei black spot (config ``dashboard``).
     """
-    tab_style = {"color": "#6c7086", "backgroundColor": "#181825",
+    tab_style = {"color": "#6b7280", "backgroundColor": "#f3f4f6",
                  "border": "none", "padding": "6px 16px"}
-    tab_selected = {"color": "#cdd6f4", "backgroundColor": "#313244",
-                    "border": "none", "padding": "6px 16px"}
+    tab_selected = {"color": "#ffffff", "backgroundColor": ROSSO_RSM,
+                    "border": "none", "padding": "6px 16px", "fontWeight": "600"}
     tab_pss = [
         dcc.Tab(label="Equita'", value="equita",
                 style=tab_style, selected_style=tab_selected),
@@ -758,12 +770,12 @@ def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
                 [
                     html.H1(
                         "Black Point Roma",
-                        style={"color": "#cdd6f4", "fontSize": "18px",
+                        style={"color": ROSSO_RSM, "fontSize": "18px",
                                "margin": "0", "fontWeight": "700"},
                     ),
                     html.Span(
                         "Sistema di identificazione dei siti ad alta incidentalita'",
-                        style={"color": "#6c7086", "fontSize": "12px"},
+                        style={"color": "#6b7280", "fontSize": "12px"},
                     ),
                     html.Div(
                         dcc.Tabs(
@@ -794,8 +806,8 @@ def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
                     "alignItems": "center",
                     "gap": "16px",
                     "padding": "10px 16px",
-                    "backgroundColor": "#11111b",
-                    "borderBottom": "1px solid #313244",
+                    "backgroundColor": "#ffffff",
+                    "borderBottom": f"3px solid {ROSSO_RSM}",
                 },
             ),
             html.Div(id="contenuto-tab"),
@@ -804,7 +816,7 @@ def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
                       data={"A": 100, "B": 0, "C": 0, "D": 0}),
         ],
         style={"fontFamily": "'Inter', 'Segoe UI', sans-serif",
-               "backgroundColor": "#181825", "minHeight": "100vh"},
+               "backgroundColor": "#f3f4f6", "minHeight": "100vh"},
     )
 
 
@@ -831,17 +843,17 @@ def _legenda_bivariata() -> html.Div:
             celle.append(html.Div(style={
                 "width": "22px", "height": "22px",
                 "backgroundColor": COLORI_BIVARIATA[f"{b}-{d}"],
-                "outline": "2px solid #f38ba8" if (b, d) == (3, 1) else "none",
+                "outline": "2px solid #8c1c2c" if (b, d) == (3, 1) else "none",
             }))
         righe.append(html.Div(celle, style={"display": "flex", "gap": "2px",
                                             "marginBottom": "2px"}))
     return html.Div(
         [
             html.Div(righe),
-            html.Div("dotazione →", style={"color": "#6c7086", "fontSize": "10px"}),
-            html.Div("↑ bisogno", style={"color": "#6c7086", "fontSize": "10px"}),
+            html.Div("dotazione →", style={"color": "#6b7280", "fontSize": "10px"}),
+            html.Div("↑ bisogno", style={"color": "#6b7280", "fontSize": "10px"}),
             html.Div("bordo rosa = zona prioritaria (3-1)",
-                     style={"color": "#f38ba8", "fontSize": "10px",
+                     style={"color": "#8c1c2c", "fontSize": "10px",
                             "marginTop": "4px"}),
         ]
     )
@@ -864,7 +876,7 @@ def tab_equita() -> html.Div:
                             {"label": " Cluster LISA", "value": "lisa"},
                         ],
                         value="bivariata",
-                        labelStyle={"display": "block", "color": "#cdd6f4", "fontSize": "13px"},
+                        labelStyle={"display": "block", "color": "#1f2937", "fontSize": "13px"},
                         inputStyle={"marginRight": "6px"},
                     ),
                 ],
@@ -946,7 +958,7 @@ def tab_scenari() -> html.Div:
                 [
                     html.P("Peso equita'", style=STILE_TITOLO_CARD),
                     html.Div("efficienza  <->  equita'",
-                             style={"color": "#6c7086", "fontSize": "11px",
+                             style={"color": "#6b7280", "fontSize": "11px",
                                     "marginBottom": "6px"}),
                     dcc.Slider(
                         id="scenari-peso",
@@ -967,7 +979,7 @@ def tab_scenari() -> html.Div:
                         "il peso della domanda dal rischio (excess EPDO) "
                         "alla vulnerabilita' sociale. Gli scenari sono "
                         "pre-calcolati dalla pipeline (s09).",
-                        style={"color": "#6c7086", "fontSize": "11px"},
+                        style={"color": "#6b7280", "fontSize": "11px"},
                     ),
                 ],
                 style=STILE_CARD,
@@ -1047,7 +1059,7 @@ def tab_valutazione() -> html.Div:
                         "insufficienti nel dopo restano 'in attesa' e si "
                         "valutano da soli quando le date reali arrivano "
                         "nel CSV di override.",
-                        style={"color": "#6c7086", "fontSize": "11px"},
+                        style={"color": "#6b7280", "fontSize": "11px"},
                     ),
                 ],
                 style=STILE_CARD,

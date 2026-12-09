@@ -31,6 +31,7 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from src.config import RADICE_PROGETTO, carica_config
+from src.periodo import con_periodo, date_periodo
 from src.utils.incroci import chiave
 
 log = logging.getLogger("i06_controllo_assegnazione")
@@ -43,7 +44,9 @@ def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = config["intersezioni"]
-    siti = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["priorita"], layer="siti")
+    inc_tutti = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
+    periodo, _, _ = date_periodo(config, inc_tutti["data"].max())
+    siti = gpd.read_file(con_periodo(RADICE_PROGETTO / cfg["paths"]["priorita"], periodo), layer="siti")
     tutte = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"])
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
 
@@ -183,7 +186,7 @@ def main(config: dict[str, Any]) -> None:
     scambi["dist_tra_siti_m"] = [xy_sito[a].distance(xy_sito[b]) if a in xy_sito.index and b in xy_sito.index
                                  else np.nan for a, b in zip(scambi["sito_assegnato"], scambi["sito_vicino"])]
 
-    rep = RADICE_PROGETTO / "reports" / "controllo_assegnazione.xlsx"
+    rep = con_periodo(RADICE_PROGETTO / "reports" / "controllo_assegnazione.xlsx", periodo)
     with pd.ExcelWriter(rep) as xw:
         sintesi.round(3).to_excel(xw, sheet_name="sintesi", index=False)
         out.round(3).reset_index().rename(columns={"id_int": "id_sito"}).to_excel(xw, sheet_name="siti", index=False)

@@ -21,9 +21,9 @@ from dashboard.layouts import COLORI_FASCE, ORDINE_FASCE
 
 log = logging.getLogger("dashboard.callbacks")
 
-_SFONDO = "#1e1e2e"
-_TESTO = "#cdd6f4"
-_GRIGLIA = "#313244"
+_SFONDO = "#ffffff"
+_TESTO = "#1f2937"
+_GRIGLIA = "#e5e7eb"
 
 _LAYOUT_BASE = dict(
     paper_bgcolor=_SFONDO,
@@ -49,13 +49,13 @@ def _figura_vuota(messaggio: str = "") -> go.Figure:
         xaxis=dict(visible=False),
         yaxis=dict(visible=False),
         annotations=[dict(text=messaggio, showarrow=False,
-                          font=dict(color="#6c7086", size=13))],
+                          font=dict(color="#6b7280", size=13))],
     )
     return fig
 
 
 def _msg_placeholder(testo: str) -> Any:
-    return html.P(testo, style={"color": "#6c7086", "fontStyle": "italic",
+    return html.P(testo, style={"color": "#6b7280", "fontStyle": "italic",
                                 "fontSize": "14px"})
 
 
@@ -123,7 +123,7 @@ def _tabella_ranking(d: pd.DataFrame, icp: pd.Series, n: int = 25) -> Any:
         columns=[{"name": rinomina.get(c, c), "id": c} for c in cols],
         page_size=15,
         sort_action="native",
-        style_header={"backgroundColor": "#313244", "color": _TESTO,
+        style_header={"backgroundColor": "#e5e7eb", "color": _TESTO,
                       "fontWeight": "600", "fontSize": "11px", "border": "none"},
         style_cell={"backgroundColor": _SFONDO, "color": _TESTO,
                     "fontSize": "11px", "border": f"1px solid {_GRIGLIA}",
@@ -137,7 +137,7 @@ def registra_callbacks(
     equita: dict | None = None,
     scenari: dict | None = None,
     valutazioni: pd.DataFrame | None = None,
-    classifiche: pd.DataFrame | None = None,
+    classifiche: dict[str, pd.DataFrame] | None = None,
 ) -> None:
     from dashboard.layouts import (tab_mappa, tab_spf, tab_eb, tab_classifiche,
                                    tab_sensitivita, tab_decisionale,
@@ -417,7 +417,7 @@ def registra_callbacks(
                           "margin": dict(l=0, r=0, t=0, b=0)}
             fig.update_layout(
                 **map_layout,
-                legend=dict(bgcolor="#11111b", font=dict(color=_TESTO, size=10),
+                legend=dict(bgcolor="#ffffff", font=dict(color=_TESTO, size=10),
                             x=0.01, y=0.99, xanchor="left", yanchor="top"),
                 showlegend=True, uirevision="mappa",
             )
@@ -477,7 +477,7 @@ def registra_callbacks(
             header = [
                 html.Div([
                     html.Span(fascia.upper(),
-                              style={"backgroundColor": colore, "color": "#11111b",
+                              style={"backgroundColor": colore, "color": "#ffffff",
                                      "borderRadius": "4px", "padding": "2px 8px",
                                      "fontSize": "11px", "fontWeight": "700"}),
                     html.Span(f"  ICP: {icp:.1f}",
@@ -488,7 +488,7 @@ def registra_callbacks(
                                     "fontSize": "14px", "margin": "0"}),
                 html.P(f"{tipo.capitalize()} | Inc: {int(sito.get('n_incidenti',0))} | "
                        f"Costo: {sito.get('costo_sociale_eccesso_eur',0):,.0f} EUR",
-                       style={"color": "#6c7086", "fontSize": "12px",
+                       style={"color": "#6b7280", "fontSize": "12px",
                               "margin": "4px 0 0 0"}),
             ]
 
@@ -502,12 +502,12 @@ def registra_callbacks(
                 line=dict(color="#e74c3c", width=2), name="Sito"))
             fig_r.add_trace(go.Scatterpolar(
                 r=[50]*5, theta=labs + [labs[0]],
-                line=dict(color="#6c7086", width=1, dash="dot"), name="Media"))
+                line=dict(color="#6b7280", width=1, dash="dot"), name="Media"))
             fig_r.update_layout(
                 **{**_LAYOUT_BASE, "margin": dict(l=30, r=30, t=20, b=20)},
                 polar=dict(bgcolor=_SFONDO,
                            radialaxis=dict(range=[0, 100], gridcolor=_GRIGLIA,
-                                           tickfont=dict(size=9, color="#6c7086")),
+                                           tickfont=dict(size=9, color="#6b7280")),
                            angularaxis=dict(gridcolor=_GRIGLIA,
                                             tickfont=dict(size=10, color=_TESTO))),
                 showlegend=True,
@@ -575,11 +575,11 @@ def registra_callbacks(
             e_max = max(binned["E_media"].max(), binned["O_media"].max()) * 1.1
             fig_oe.add_trace(go.Scatter(
                 x=[0, e_max], y=[0, e_max], mode="lines",
-                line=dict(color="#6c7086", dash="dash", width=1), name="Bisettrice"))
+                line=dict(color="#6b7280", dash="dash", width=1), name="Bisettrice"))
 
             cats_uniche = sorted(sub[col_cat].unique())
-            colori_cat = ["#89b4fa", "#f38ba8", "#a6e3a1", "#fab387",
-                          "#cba6f7", "#94e2d5", "#f9e2af"]
+            colori_cat = ["#8c1c2c", "#8c1c2c", "#2e7d32", "#c2410c",
+                          "#6b21a8", "#0f766e", "#b7791f"]
             for i, cat in enumerate(cats_uniche):
                 sc = sub[sub[col_cat] == cat]
                 b = sc.groupby("E_bin", observed=True).agg(
@@ -606,8 +606,8 @@ def registra_callbacks(
 
             fig_res = go.Figure()
             fig_res.add_trace(go.Histogram(x=residui, nbinsx=60,
-                                           marker_color="#89b4fa", opacity=0.7))
-            fig_res.add_vline(x=0, line_dash="dash", line_color="#6c7086")
+                                           marker_color="#8c1c2c", opacity=0.7))
+            fig_res.add_vline(x=0, line_dash="dash", line_color="#6b7280")
             fig_res.update_layout(**_LAYOUT_BASE,
                                   xaxis=dict(title="Residuo di Pearson", gridcolor=_GRIGLIA),
                                   yaxis=dict(title="Frequenza", gridcolor=_GRIGLIA))
@@ -617,7 +617,7 @@ def registra_callbacks(
             inc_clip = sub["n_incidenti"].clip(
                 upper=sub["n_incidenti"].quantile(0.99))
             fig_hist.add_trace(go.Histogram(x=inc_clip, nbinsx=50,
-                                            marker_color="#a6e3a1", opacity=0.7))
+                                            marker_color="#2e7d32", opacity=0.7))
             fig_hist.update_layout(
                 **_LAYOUT_BASE,
                 xaxis=dict(title="N. incidenti per sito", gridcolor=_GRIGLIA),
@@ -639,7 +639,7 @@ def registra_callbacks(
                 data=righe_mod,
                 columns=[{"name": k, "id": k}
                          for k in righe_mod[0]] if righe_mod else [],
-                style_header={"backgroundColor": "#313244", "color": _TESTO,
+                style_header={"backgroundColor": "#e5e7eb", "color": _TESTO,
                               "fontWeight": "600", "fontSize": "11px",
                               "border": "none"},
                 style_cell={"backgroundColor": _SFONDO, "color": _TESTO,
@@ -677,8 +677,8 @@ def registra_callbacks(
                 upper=sub["excess_i"].quantile(0.99))
             fig_ex = go.Figure()
             fig_ex.add_trace(go.Histogram(x=ex_clip, nbinsx=80,
-                                          marker_color="#89b4fa", opacity=0.7))
-            fig_ex.add_vline(x=0, line_dash="dash", line_color="#f38ba8")
+                                          marker_color="#8c1c2c", opacity=0.7))
+            fig_ex.add_vline(x=0, line_dash="dash", line_color="#8c1c2c")
             fig_ex.update_layout(
                 **_LAYOUT_BASE,
                 xaxis=dict(title="excess_i (EB - E)", gridcolor=_GRIGLIA),
@@ -689,8 +689,8 @@ def registra_callbacks(
                 upper=sub["excess_EPDO_i"].quantile(0.99))
             fig_epdo = go.Figure()
             fig_epdo.add_trace(go.Histogram(x=epdo_clip, nbinsx=80,
-                                            marker_color="#f38ba8", opacity=0.7))
-            fig_epdo.add_vline(x=0, line_dash="dash", line_color="#89b4fa")
+                                            marker_color="#8c1c2c", opacity=0.7))
+            fig_epdo.add_vline(x=0, line_dash="dash", line_color="#8c1c2c")
             fig_epdo.update_layout(
                 **_LAYOUT_BASE,
                 xaxis=dict(title="excess EPDO", gridcolor=_GRIGLIA),
@@ -700,7 +700,7 @@ def registra_callbacks(
             samp = sub.sample(min(5000, len(sub)), random_state=42)
             fig_w.add_trace(go.Scatter(
                 x=samp["n_incidenti"], y=samp["w_i"], mode="markers",
-                marker=dict(size=3, color="#a6e3a1", opacity=0.4),
+                marker=dict(size=3, color="#2e7d32", opacity=0.4),
                 hoverinfo="x+y"))
             fig_w.update_layout(
                 **_LAYOUT_BASE,
@@ -796,9 +796,9 @@ def registra_callbacks(
             def _rho_span(label: str, rho: float) -> Any:
                 if not np.isfinite(rho):
                     return html.Span(f"{label}: N/D",
-                                     style={"color": "#6c7086"})
-                colore = ("#a6e3a1" if rho > 0.95
-                          else "#f9e2af" if rho > 0.85 else "#f38ba8")
+                                     style={"color": "#6b7280"})
+                colore = ("#2e7d32" if rho > 0.95
+                          else "#b7791f" if rho > 0.85 else "#8c1c2c")
                 return html.Span(f"{label}: {rho:.3f}",
                                  style={"color": colore})
 
@@ -872,9 +872,9 @@ def registra_callbacks(
             fig_sc.update_layout(
                 **_LAYOUT_BASE,
                 xaxis=dict(title="Eccesso EPDO", gridcolor=_GRIGLIA,
-                           zeroline=True, zerolinecolor="#6c7086"),
+                           zeroline=True, zerolinecolor="#6b7280"),
                 yaxis=dict(title="Severita' (norm.)", gridcolor=_GRIGLIA,
-                           zeroline=True, zerolinecolor="#6c7086"),
+                           zeroline=True, zerolinecolor="#6b7280"),
                 legend=dict(bgcolor=_SFONDO,
                             font=dict(size=10, color=_TESTO)))
 
@@ -988,12 +988,12 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
         elif vista == "priority":
             kwargs = dict(
                 z=d["equity_priority"].astype(int), zmin=0, zmax=2,
-                colorscale=_colorscale_discreta(["#313244", "#f38ba8"]),
+                colorscale=_colorscale_discreta(["#e5e7eb", "#8c1c2c"]),
                 showscale=False,
             )
         elif vista == "lisa":
             cat = ["ns", "LL", "LH", "HH", "HL"]
-            colori = ["#313244", "#89b4fa", "#94e2d5", "#a6e3a1", "#f38ba8"]
+            colori = ["#e5e7eb", "#8c1c2c", "#0f766e", "#2e7d32", "#8c1c2c"]
             codice = d["lisa_sig"].map({c: i for i, c in enumerate(cat)}).fillna(0)
             kwargs = dict(
                 z=codice, zmin=0, zmax=len(cat),
@@ -1006,8 +1006,8 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
             kwargs = dict(
                 z=z, zmin=0, zmax=float(np.nanpercentile(z, 99)) or 1.0,
                 colorscale="Viridis",
-                colorbar=dict(title=dict(text=vista, font=dict(color="#cdd6f4")),
-                              tickfont=dict(color="#cdd6f4")),
+                colorbar=dict(title=dict(text=vista, font=dict(color="#1f2937")),
+                              tickfont=dict(color="#1f2937")),
             )
 
         fig = go.Figure(_ChoroplethMap(
@@ -1020,10 +1020,10 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
             **kwargs,
         ))
         fig.update_layout(
-            **{_MAP_KEY: dict(style="carto-darkmatter",
+            **{_MAP_KEY: dict(style="carto-positron",
                               center=dict(lat=41.9, lon=12.5), zoom=9.7)},
             margin=dict(l=0, r=0, t=0, b=0),
-            paper_bgcolor="#181825",
+            paper_bgcolor="#f3f4f6",
             uirevision="equita",
         )
         return fig
@@ -1044,9 +1044,9 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
         n_prio = int(dfe["equity_priority"].sum())
         pop_prio = int(dfe.loc[dfe["equity_priority"], "pop_totale"].sum())
 
-        stile_val = {"color": "#cdd6f4", "fontSize": "22px", "fontWeight": "700"}
-        stile_lab = {"color": "#6c7086", "fontSize": "11px"}
-        colore_ci = "#f38ba8" if ci < 0 else "#a6e3a1"
+        stile_val = {"color": "#1f2937", "fontSize": "22px", "fontWeight": "700"}
+        stile_lab = {"color": "#6b7280", "fontSize": "11px"}
+        colore_ci = "#8c1c2c" if ci < 0 else "#2e7d32"
         pannello = [
             html.P("Indici sugli elementi filtrati", style=STILE_TITOLO_CARD),
             html.Div([
@@ -1072,23 +1072,23 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
         curva = curva_lorenz(dot, pop)
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines",
-                                 line=dict(color="#45475a", dash="dash"),
+                                 line=dict(color="#d1d5db", dash="dash"),
                                  name="equidistribuzione", hoverinfo="skip"))
         fig.add_trace(go.Scatter(
             x=curva["frac_pop"], y=curva["frac_dotazione"],
-            mode="lines", line=dict(color="#89b4fa", width=2),
+            mode="lines", line=dict(color="#8c1c2c", width=2),
             fill="tonexty", fillcolor="rgba(137,180,250,0.15)",
             name="Lorenz",
             hovertemplate="pop: %{x:.0%}<br>dotazione: %{y:.0%}<extra></extra>",
         ))
         fig.update_layout(
-            paper_bgcolor="#1e1e2e", plot_bgcolor="#1e1e2e",
-            font=dict(color="#cdd6f4", size=11),
+            paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+            font=dict(color="#1f2937", size=11),
             margin=dict(l=40, r=10, t=10, b=30),
             showlegend=False,
-            xaxis=dict(title="quota popolazione", gridcolor="#313244",
+            xaxis=dict(title="quota popolazione", gridcolor="#e5e7eb",
                        tickformat=".0%"),
-            yaxis=dict(title="quota dotazione", gridcolor="#313244",
+            yaxis=dict(title="quota dotazione", gridcolor="#e5e7eb",
                        tickformat=".0%"),
         )
         return pannello, fig
@@ -1101,11 +1101,11 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
         sens = indici.get("sensibilita", {})
         if not sens:
             return html.P("Nessuna analisi di sensibilita' disponibile.",
-                          style={"color": "#6c7086", "fontSize": "12px"})
+                          style={"color": "#6b7280", "fontSize": "12px"})
         righe = [html.Tr([
-            html.Th("schema pesi", style={"textAlign": "left", "color": "#6c7086",
+            html.Th("schema pesi", style={"textAlign": "left", "color": "#6b7280",
                                           "fontSize": "11px"}),
-            html.Th("CI", style={"textAlign": "right", "color": "#6c7086",
+            html.Th("CI", style={"textAlign": "right", "color": "#6b7280",
                                  "fontSize": "11px"}),
         ])]
         ci_princ = (indici.get("indici", {}).get("dot_totale", {})
@@ -1116,10 +1116,10 @@ def _registra_callbacks_equita(app: Any, equita: dict) -> None:
         for nome, v in sens.items():
             ci = v.get("concentration_index_dot_totale")
             righe.append(html.Tr([
-                html.Td(nome, style={"color": "#cdd6f4", "fontSize": "12px"}),
+                html.Td(nome, style={"color": "#1f2937", "fontSize": "12px"}),
                 html.Td(f"{ci:+.3f}",
                         style={"textAlign": "right", "fontSize": "12px",
-                               "color": "#f38ba8" if ci < 0 else "#a6e3a1"}),
+                               "color": "#8c1c2c" if ci < 0 else "#2e7d32"}),
             ]))
         return html.Table(righe, style={"width": "100%"})
 
@@ -1155,15 +1155,15 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
         punto = frontiera[frontiera["peso_equita"] == w_sel].iloc[0]
 
         # --- Mappa: siti proposti ------------------------------------
-        colori_tipo = {"segmento": "#89b4fa", "intersezione": "#fab387"}
+        colori_tipo = {"segmento": "#8c1c2c", "intersezione": "#c2410c"}
         fig = go.Figure()
         for tipo, d in sel.groupby("tipo_sito"):
             fig.add_trace(_ScatterMap(
                 lat=d["lat"], lon=d["lon"],
                 mode="markers+text",
-                marker=dict(size=16, color=colori_tipo.get(tipo, "#f38ba8")),
+                marker=dict(size=16, color=colori_tipo.get(tipo, "#8c1c2c")),
                 text=d["ordine"].astype(str),
-                textfont=dict(size=9, color="#11111b"),
+                textfont=dict(size=9, color="#ffffff"),
                 name=tipo,
                 customdata=np.stack(
                     [d["toponimo"].fillna(""), d["excess_EPDO_i"].round(1)],
@@ -1173,18 +1173,18 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
                                "<extra></extra>"),
             ))
         fig.update_layout(
-            **{_MAP_KEY: dict(style="carto-darkmatter",
+            **{_MAP_KEY: dict(style="carto-positron",
                               center=dict(lat=41.9, lon=12.5), zoom=10)},
             margin=dict(l=0, r=0, t=0, b=0),
-            paper_bgcolor="#181825",
-            legend=dict(font=dict(color=_TESTO), bgcolor="#1e1e2e",
+            paper_bgcolor="#f3f4f6",
+            legend=dict(font=dict(color=_TESTO), bgcolor="#ffffff",
                         x=0.01, y=0.99),
             uirevision="scenari",
         )
 
         # --- Riepilogo -------------------------------------------------
-        stile_val = {"color": "#cdd6f4", "fontSize": "20px", "fontWeight": "700"}
-        stile_lab = {"color": "#6c7086", "fontSize": "11px"}
+        stile_val = {"color": "#1f2937", "fontSize": "20px", "fontWeight": "700"}
+        stile_lab = {"color": "#6b7280", "fontSize": "11px"}
         riepilogo = [
             html.P(f"Scenario w = {w_sel:g}", style=STILE_TITOLO_CARD_LOCAL),
             html.Div([
@@ -1214,8 +1214,8 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
             x=frontiera["pct_rischio_coperto"],
             y=frontiera["pct_vulnerabilita_coperta"],
             mode="lines+markers",
-            line=dict(color="#89b4fa"),
-            marker=dict(size=7, color="#89b4fa"),
+            line=dict(color="#8c1c2c"),
+            marker=dict(size=7, color="#8c1c2c"),
             customdata=frontiera["peso_equita"],
             hovertemplate=("w=%{customdata}<br>rischio %{x:.1f}%<br>"
                            "vulnerabilita' %{y:.1f}%<extra></extra>"),
@@ -1224,8 +1224,8 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
             x=[punto["pct_rischio_coperto"]],
             y=[punto["pct_vulnerabilita_coperta"]],
             mode="markers",
-            marker=dict(size=14, color="#f38ba8",
-                        line=dict(width=2, color="#cdd6f4")),
+            marker=dict(size=14, color="#8c1c2c",
+                        line=dict(width=2, color="#1f2937")),
             hoverinfo="skip",
         ))
         fig_p.update_layout(
@@ -1245,7 +1245,7 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
             data=dd.to_dict("records"),
             columns=[{"name": c, "id": c} for c in dd.columns],
             page_size=10,
-            style_header={"backgroundColor": "#313244", "color": _TESTO,
+            style_header={"backgroundColor": "#e5e7eb", "color": _TESTO,
                           "fontWeight": "600", "fontSize": "11px",
                           "border": "none"},
             style_cell={"backgroundColor": _SFONDO, "color": _TESTO,
@@ -1257,7 +1257,7 @@ def _registra_callbacks_scenari(app: Any, scenari: dict) -> None:
 
 
 STILE_TITOLO_CARD_LOCAL = {
-    "color": "#cdd6f4", "fontSize": "13px", "fontWeight": "600",
+    "color": "#1f2937", "fontSize": "13px", "fontWeight": "600",
     "textTransform": "uppercase", "letterSpacing": "0.05em",
     "marginBottom": "10px",
 }
@@ -1268,10 +1268,10 @@ STILE_TITOLO_CARD_LOCAL = {
 # =====================================================================
 
 _COLORI_STATO_VAL = {
-    "riduzione": "#a6e3a1",       # theta < 1: l'intervento funziona
-    "aumento": "#f38ba8",         # theta >= 1
-    "in_attesa": "#f9e2af",       # non valutabile: dati/date insufficienti
-    "nessun_sito": "#585b70",     # fuori rete analizzata
+    "riduzione": "#2e7d32",       # theta < 1: l'intervento funziona
+    "aumento": "#8c1c2c",         # theta >= 1
+    "in_attesa": "#b7791f",       # non valutabile: dati/date insufficienti
+    "nessun_sito": "#9ca3af",     # fuori rete analizzata
 }
 
 
@@ -1342,28 +1342,28 @@ def _registra_callbacks_valutazione(app: Any, val: pd.DataFrame) -> None:
                                "stato: %{customdata[3]}<extra></extra>"),
             ))
         fig.update_layout(
-            **{_MAP_KEY: dict(style="carto-darkmatter",
+            **{_MAP_KEY: dict(style="carto-positron",
                               center=dict(lat=41.9, lon=12.5), zoom=9.7)},
             margin=dict(l=0, r=0, t=0, b=0),
-            paper_bgcolor="#181825",
-            legend=dict(font=dict(color=_TESTO), bgcolor="#1e1e2e",
+            paper_bgcolor="#f3f4f6",
+            legend=dict(font=dict(color=_TESTO), bgcolor="#ffffff",
                         x=0.01, y=0.99),
             uirevision="valutazione",
         )
 
         # --- Riepilogo ----------------------------------------------------
-        stile_val = {"color": "#cdd6f4", "fontSize": "20px", "fontWeight": "700"}
-        stile_lab = {"color": "#6c7086", "fontSize": "11px"}
+        stile_val = {"color": "#1f2937", "fontSize": "20px", "fontWeight": "700"}
+        stile_lab = {"color": "#6b7280", "fontSize": "11px"}
         n_val = int(d["valutabile"].sum())
         n_attesa = int((d["stato"] == "in_attesa").sum())
         riepilogo = [
             html.P("Stato valutazioni", style=STILE_TITOLO_CARD_LOCAL),
             html.Div([
-                html.Div(str(n_val), style={**stile_val, "color": "#a6e3a1"}),
+                html.Div(str(n_val), style={**stile_val, "color": "#2e7d32"}),
                 html.Div("interventi valutati", style=stile_lab),
             ], style={"marginBottom": "8px"}),
             html.Div([
-                html.Div(str(n_attesa), style={**stile_val, "color": "#f9e2af"}),
+                html.Div(str(n_attesa), style={**stile_val, "color": "#b7791f"}),
                 html.Div("in attesa di dati/date reali", style=stile_lab),
             ], style={"marginBottom": "8px"}),
         ]
@@ -1384,18 +1384,18 @@ def _registra_callbacks_valutazione(app: Any, val: pd.DataFrame) -> None:
         else:
             nomi = v["nome"].fillna(v["id_intervento"]).str.slice(0, 28)
             fig_f = go.Figure()
-            fig_f.add_vline(x=1.0, line=dict(color="#6c7086", dash="dash"))
+            fig_f.add_vline(x=1.0, line=dict(color="#6b7280", dash="dash"))
             fig_f.add_trace(go.Scatter(
                 x=v["theta"], y=nomi,
                 error_x=dict(
                     type="data", symmetric=False,
                     array=(v["ic_high"] - v["theta"]),
                     arrayminus=(v["theta"] - v["ic_low"]),
-                    color="#6c7086",
+                    color="#6b7280",
                 ),
                 mode="markers",
                 marker=dict(size=8, color=np.where(v["theta"] < 1,
-                                                   "#a6e3a1", "#f38ba8")),
+                                                   "#2e7d32", "#8c1c2c")),
                 hovertemplate=("theta=%{x:.2f}<extra></extra>"),
             ))
             fig_f.update_layout(
@@ -1419,7 +1419,7 @@ def _registra_callbacks_valutazione(app: Any, val: pd.DataFrame) -> None:
             columns=[{"name": c, "id": c} for c in cols_show],
             page_size=12,
             sort_action="native",
-            style_header={"backgroundColor": "#313244", "color": _TESTO,
+            style_header={"backgroundColor": "#e5e7eb", "color": _TESTO,
                           "fontWeight": "600", "fontSize": "11px",
                           "border": "none"},
             style_cell={"backgroundColor": _SFONDO, "color": _TESTO,
@@ -1454,7 +1454,10 @@ def _lista_classifica(cls: pd.DataFrame, classifica: str, top: int, categorie: l
     return d
 
 
-def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
+def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) -> None:
+    def _cls(periodo):
+        return tutte.get(periodo) if periodo in tutte else next(iter(tutte.values()))
+
     @app.callback(
         Output("cls-mappa", "figure"),
         Output("cls-tabella", "children"),
@@ -1462,9 +1465,11 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
         Input("cls-classifica", "value"),
         Input("cls-top", "value"),
         Input("cls-categoria", "value"),
+        Input("cls-periodo", "value"),
     )
-    def aggiorna_classifica(classifica, top, categorie):
+    def aggiorna_classifica(classifica, top, categorie, periodo):
         try:
+            cls = _cls(periodo)
             col_rango, metrica, etichetta = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])
             d = _lista_classifica(cls, classifica, top, categorie)
             if d.empty:
@@ -1476,7 +1481,7 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
                 f"<br>Incidenti {int(r['n_incidenti'])} (pedoni {int(r['n_pedoni'])})"
                 f"<br>EPDO {r['EPDO_i']:.0f} | EPDO pedoni {r['EPDO_pedoni']:.0f}"
                 f"<br>Ecc. EPDO {r['excess_EPDO_i']:.1f} | Ecc. vulnerabile {r['excess_EPDO_vulnerabile']:.1f}"
-                + (f"<br><span style='color:#f38ba8'>Da controllare</span>" if r.get("verifica") == "da controllare" else "")
+                + (f"<br><span style='color:#8c1c2c'>Da controllare</span>" if r.get("verifica") == "da controllare" else "")
                 for _, r in d.iterrows()]
             fig = go.Figure(_ScatterMap(
                 lat=d["lat"], lon=d["lon"], mode="markers",
@@ -1486,7 +1491,7 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
                                           tickfont=dict(color=_TESTO))),
                 text=hover, hoverinfo="text", customdata=d["id_int"]))
             fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
-                              **{_MAP_KEY: dict(style="carto-darkmatter",
+                              **{_MAP_KEY: dict(style="carto-positron",
                                                 center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
                                                 zoom=10)})
             tab = d.assign(categoria=d["spf_categoria"].map(_CAT_NOMI))
@@ -1501,7 +1506,7 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
                 data=tab.to_dict("records"),
                 columns=[{"name": n, "id": c} for c, n in colonne],
                 page_size=25, sort_action="native", filter_action="native",
-                style_header={"backgroundColor": "#313244", "color": _TESTO, "fontWeight": "600",
+                style_header={"backgroundColor": "#e5e7eb", "color": _TESTO, "fontWeight": "600",
                               "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
                 style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
                             "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px",
@@ -1512,10 +1517,11 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
                 ] + [{"if": {"column_id": "toponimo"}, "minWidth": "220px", "fontFamily": "Inter, sans-serif",
                       "fontSize": "12px"}],
                 style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"',
-                                                "column_id": "verifica"}, "color": "#f38ba8"}],
+                                                "column_id": "verifica"}, "color": "#8c1c2c"}],
             )
             n = len(d)
             riep = [
+                html.Div(f"Periodo: {d['periodo'].iloc[0] if 'periodo' in d else ''}"),
                 html.Div(f"{n} siti: {int(d['n_incidenti'].sum()):,} incidenti, "
                          f"{int(d['n_pedoni'].sum())} con pedoni".replace(",", ".")),
                 html.Div(f"Categorie: " + ", ".join(f"{_CAT_NOMI.get(k, k)} {v}"
@@ -1534,11 +1540,12 @@ def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
         State("cls-classifica", "value"),
         State("cls-top", "value"),
         State("cls-categoria", "value"),
+        State("cls-periodo", "value"),
         prevent_initial_call=True,
     )
-    def scarica_classifica(_, classifica, top, categorie):
-        d = _lista_classifica(cls, classifica, top, categorie)
+    def scarica_classifica(_, classifica, top, categorie, periodo):
+        d = _lista_classifica(_cls(periodo), classifica, top, categorie)
         col_rango = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])[0]
         d = d[[col_rango] + [c for c in d.columns if c != col_rango and not c.startswith("rango_")]]
         return dict(content=d.to_csv(index=False, sep=";", decimal=","),
-                    filename=f"top{int(top or 100)}_{classifica}.csv")
+                    filename=f"top{int(top or 100)}_{classifica}_{str(periodo).split(' ')[0]}.csv")

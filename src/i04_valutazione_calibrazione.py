@@ -47,7 +47,8 @@ import pandas as pd  # noqa: E402
 import statsmodels.api as sm  # noqa: E402
 from scipy import stats  # noqa: E402
 
-from src.config import RADICE_PROGETTO, carica_config  # noqa: E402
+from src.config import RADICE_PROGETTO, carica_config
+from src.periodo import con_periodo, date_periodo  # noqa: E402
 
 log = logging.getLogger("i04_valutazione_calibrazione")
 
@@ -226,11 +227,13 @@ def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = config["intersezioni"]
-    cartella = RADICE_PROGETTO / "reports" / "calibrazione_intersezioni"
+    inc_tutti = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
+    periodo, inizio_p, fine_p = date_periodo(config, inc_tutti["data"].max())
+    cartella = con_periodo(RADICE_PROGETTO / "reports" / "calibrazione_intersezioni", periodo)
     cartella.mkdir(parents=True, exist_ok=True)
 
-    pr = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["priorita"])
-    modelli = pickle.load(open(RADICE_PROGETTO / cfg["paths"]["spf"], "rb"))
+    pr = gpd.read_file(con_periodo(RADICE_PROGETTO / cfg["paths"]["priorita"], periodo), layer="intersezioni")
+    modelli = pickle.load(open(con_periodo(RADICE_PROGETTO / cfg["paths"]["spf"], periodo), "rb"))
     inc = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
     inc = inc[inc["esito"] == "assegnato"]
 
@@ -243,8 +246,8 @@ def main(config: dict[str, Any]) -> None:
                                    np.where(pr["n_bracci"] == 4, "4", "<=3"))
 
     coef_righe, sintesi, sotto, anni = [], [], [], []
-    fine = inc["data"].max()
-    inizio = pd.Timestamp(cfg["data_inizio"])
+    inc = inc[inc["data"].between(inizio_p, fine_p)]
+    fine, inizio = fine_p, inizio_p
     for cat, d in pr.groupby("spf_categoria"):
         m = modelli[cat]
         a = float(m["alpha"])
@@ -314,10 +317,15 @@ def main(config: dict[str, Any]) -> None:
                  100 * sintesi[-1]["CURE_flusso_fuori_bande"], cv["OE_fuori_campione"], I, p_moran)
 
     cov = {c: list(m["nomi_covariate"]) for c, m in modelli.items()}
-    vt = validazione_temporale(pr, inc, cov, pd.Timestamp("2023-01-01"))
+    # Validazione temporale: stima fino al 2022, verifica dopo; per un periodo
+    # piu' corto, stima sulla prima meta' e verifica sulla seconda.
+    taglio = pd.Timestamp("2023-01-01")
+    if inizio >= taglio - pd.DateOffset(years=2):
+        taglio = (inizio + (fine - inizio) / 2).normalize()
+    vt = validazione_temporale(pr, inc, cov, taglio)
     vt.to_csv(cartella / "validazione_temporale.csv", index=False)
-    log.info("Validazione temporale (stima 2019-2022, verifica 2023-%s):\n%s",
-             inc["data"].max().year, vt.round(3).to_string(index=False))
+    log.info("Validazione temporale (taglio %s):\n%s", taglio.date(),
+             vt.round(3).to_string(index=False))
 
     pd.DataFrame(coef_righe).to_csv(cartella / "coefficienti.csv", index=False)
     pd.DataFrame(sintesi).to_csv(cartella / "sintesi.csv", index=False)

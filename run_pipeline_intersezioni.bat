@@ -42,17 +42,29 @@ REM i01: intersezioni dalla rete OSM.
 REM i02: ricollocazione per via1/via2 e assegnazione alle intersezioni.
 REM i03: SPF, Empirical Bayes, priorita'.
 REM i04: valutazione della calibrazione. i06: controllo dell'assegnazione con le coordinate affidabili. i05: lista e verifica.
-SET STEPS=src.s01_preparazione_rete src.i00_incidenti_unificati src.i01_intersezioni_osm src.i02_assegnazione_intersezioni src.i03_spf_eb_intersezioni src.i04_valutazione_calibrazione src.i06_controllo_assegnazione src.i05_verifica_priorita
+SET STEPS=src.s01_preparazione_rete src.i00_incidenti_unificati src.i01_intersezioni_osm src.i02_assegnazione_intersezioni
+SET STEPS_PERIODO=src.i03_spf_eb_intersezioni src.i04_valutazione_calibrazione src.i06_controllo_assegnazione src.i05_verifica_priorita
 
 FOR %%S IN (%STEPS%) DO (
     echo.
-    echo  ----------------------------------------------------------
     echo   Esecuzione: %%S
-    echo  ----------------------------------------------------------
     python -m %%S
     IF ERRORLEVEL 1 GOTO :errore
     echo   [OK] %%S completato.
 )
+
+REM Gli step i03-i05 girano per ogni periodo di intersezioni.periodi (config.yaml).
+FOR /F "usebackq delims=" %%P IN (`python -c "from src.config import carica_config; print(chr(10).join(carica_config()['intersezioni']['periodi']))"`) DO (
+    SET BP_PERIODO=%%P
+    FOR %%S IN (%STEPS_PERIODO%) DO (
+        echo.
+        echo   Esecuzione: %%S  [periodo %%P]
+        python -m %%S
+        IF ERRORLEVEL 1 GOTO :errore
+    )
+)
+SET BP_PERIODO=
+
 
 echo.
 echo  ============================================================
