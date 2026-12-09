@@ -15,10 +15,12 @@ Per ogni incidente con coordinate si misura la distanza dalla via dichiarata
 coerente con la via. Il controllo e' fatto anno per anno: le coordinate sono
 affidabili solo da novembre 2025, ma anche dopo ci sono posizioni sbagliate.
 
-Ricollocazione sui civici: un dizionario (via, civico) -> posizione costruito
-dagli incidenti con coordinate affidabili e coerenti con la via (2005-2013,
-da novembre 2025); i civici mancanti sono interpolati lungo la via tra i due
-civici noti dello stesso lato (pari / dispari) piu' vicini per numero.
+Geocodifica dei civici con un geocoder locale sugli indirizzi di
+OpenStreetMap (``segmenti.indirizzi_osm``, CSV esportato da Overpass): il
+civico presente in OSM prende la sua posizione; quelli mancanti sono
+interpolati lungo la via tra i due civici OSM dello stesso lato (pari /
+dispari) piu' vicini per numero. Le coordinate degli incidenti non sono usate
+per posizionare i civici.
 
 Output:
 - ``data/interim/incidenti_segmenti.parquet``: incidenti lungo le strade con
@@ -34,7 +36,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from shapely.geometry import Point
-from shapely.ops import substring
 
 from src.config import RADICE_PROGETTO, carica_config
 from src.utils.incroci import IndiceIncroci
@@ -57,53 +58,84 @@ def _distanze_dalla_via(df: pd.DataFrame, idx: IndiceIncroci, xcol: str, ycol: s
     return out
 
 
-def dizionario_civici(rif: pd.DataFrame, recenti: pd.DataFrame, idx: IndiceIncroci) -> pd.DataFrame:
-    """(chiave via, civico) -> posizione mediana, dagli incidenti con
-    coordinate affidabili e a meno di DIST_COERENTE_M dalla via."""
-    base = pd.concat([rif.assign(origine="2005-2013"), recenti.assign(origine="dal 2025-11")])
-    base = base[base["rif_numero"].notna() & base["via1"].notna() & base["x"].notna()].copy()
-    base["dist_via"] = _distanze_dalla_via(base, idx, "x", "y")
-    base = base[base["dist_via"] <= DIST_COERENTE_M]
-    base["chiave"] = base["via1"].map(lambda v: "|".join(sorted(idx.risolvi_nome(v)[0])) or None)
-    base = base.dropna(subset=["chiave"])
-    base["civico"] = base["rif_numero"].astype(int)
-    diz = base.groupby(["chiave", "civico"]).agg(x=("x", "median"), y=("y", "median"),
-                                                 n=("x", "size")).reset_index()
-    return diz
+def _numero(civico) -> float:
+    """Parte numerica iniziale di un civico OSM ("12A", "12/14" -> 12)."""
+    import re
+    m = re.match(r"\s*(\d+)", str(civico))
+    return float(m.group(1)) if m else np.nan
 
 
-def ricolloca_civici(seg: pd.DataFrame, diz: pd.DataFrame, idx: IndiceIncroci) -> pd.DataFrame:
+def carica_indirizzi(percorso, crs: str, idx: IndiceIncroci) -> pd.DataFrame:
+    """Indirizzi OSM (addr:street, addr:housenumber) esportati da Overpass in
+    CSV (``@id;@lat;@lon;addr:street;addr:housenumber``), proiettati e
+    collegati alle vie della rete OSM per nome."""
+    import geopandas as gpd
+    ind = pd.read_csv(percorso, sep=";", dtype=str, keep_default_na=False)
+    ind.columns = [c.lstrip("@").replace("addr:", "") for c in ind.columns]
+    ind["civico"] = ind["housenumber"].map(_numero)
+    ind = ind[ind["civico"].notna() & (ind["street"].str.strip() != "")
+              & (ind["lat"] != "") & (ind["lon"] != "")].copy()
+    pts = gpd.GeoSeries(gpd.points_from_xy(ind["lon"].astype(float), ind["lat"].astype(float)),
+                        crs="EPSG:4326").to_crs(crs)
+    ind["x"], ind["y"] = pts.x.to_numpy(), pts.y.to_numpy()
+    chiavi = {v: "|".join(sorted(idx.risolvi_nome(v)[0])) for v in ind["street"].unique()}
+    ind["chiave"] = ind["street"].map(chiavi)
+    ind = ind[ind["chiave"] != ""]
+    return ind.groupby(["chiave", "civico"]).agg(x=("x", "median"), y=("y", "median")).reset_index()
+
+
+def geocodifica_civici(seg: pd.DataFrame, ind: pd.DataFrame, idx: IndiceIncroci,
+                       max_salto: int = 60) -> pd.DataFrame:
+    """Geocoder locale sugli indirizzi OSM: civico presente -> sua posizione;
+    altrimenti interpolazione lungo la via tra i due civici OSM dello stesso
+    lato (pari / dispari) piu' vicini per numero, se distano al massimo
+    ``max_salto`` numeri. Colonne ``x_civ``, ``y_civ``, ``metodo_civico``."""
     seg = seg.copy()
     seg["x_civ"], seg["y_civ"], seg["metodo_civico"] = np.nan, np.nan, None
-    per_via = {k: g.sort_values("civico") for k, g in diz.groupby("chiave")}
+    for k in ("x_civ", "y_civ"):
+        seg[k] = seg[k].astype(float)
+    seg["metodo_civico"] = seg["metodo_civico"].astype(object)
+    per_via = {k: g.sort_values("civico") for k, g in ind.groupby("chiave")}
     m = seg["rif_tipo"].eq("civico") & seg["via1"].notna()
     for via, g in seg[m].groupby("via1"):
         chiavi, _ = idx.risolvi_nome(via)
-        k = "|".join(sorted(chiavi))
-        noti = per_via.get(k)
+        noti = per_via.get("|".join(sorted(chiavi)))
         if noti is None or noti.empty:
             continue
         geom = idx._unione(chiavi)
-        lineare = getattr(geom, "geom_type", "") == "LineString"
-        for i, num in zip(g.index, g["rif_numero"].astype(int)):
+        massimo = noti["civico"].max()
+        for i, num in zip(g.index, g["rif_numero"].astype(float)):
+            if num > max(2 * massimo, massimo + 200):
+                seg.loc[i, "metodo_civico"] = "civico fuori scala"
+                continue
             esatto = noti[noti["civico"] == num]
             if len(esatto):
-                seg.loc[i, ["x_civ", "y_civ", "metodo_civico"]] = [esatto["x"].iloc[0], esatto["y"].iloc[0], "civico noto"]
+                seg.loc[i, ["x_civ", "y_civ"]] = [esatto["x"].iloc[0], esatto["y"].iloc[0]]
+                seg.loc[i, "metodo_civico"] = "civico OSM"
                 continue
             lato = noti[noti["civico"] % 2 == num % 2]
             sotto, sopra = lato[lato["civico"] < num], lato[lato["civico"] > num]
-            if len(sotto) and len(sopra):
-                a, b = sotto.iloc[-1], sopra.iloc[0]
-                if b["civico"] - a["civico"] > 200:
-                    continue
-                t = (num - a["civico"]) / (b["civico"] - a["civico"])
-                if lineare:
-                    pa, pb = geom.project(Point(a["x"], a["y"])), geom.project(Point(b["x"], b["y"]))
-                    p = geom.interpolate(pa + t * (pb - pa))
-                    x, y = p.x, p.y
-                else:
-                    x, y = a["x"] + t * (b["x"] - a["x"]), a["y"] + t * (b["y"] - a["y"])
-                seg.loc[i, ["x_civ", "y_civ", "metodo_civico"]] = [x, y, "interpolato"]
+            if not (len(sotto) and len(sopra)):
+                continue
+            a, b = sotto.iloc[-1], sopra.iloc[0]
+            if b["civico"] - a["civico"] > max_salto:
+                continue
+            t = (num - a["civico"]) / (b["civico"] - a["civico"])
+            pa, pb = Point(a["x"], a["y"]), Point(b["x"], b["y"])
+            linea = geom
+            if geom.geom_type == "MultiLineString":
+                linea = min(geom.geoms, key=lambda l: l.distance(pa) + l.distance(pb))
+            da, db = linea.project(pa), linea.project(pb)
+            if abs(db - da) > 0:
+                p = linea.interpolate(da + t * (db - da))
+                # sul lato dei civici: spostamento laterale medio dei due civici noti
+                off_x = ((pa.x - linea.interpolate(da).x) + (pb.x - linea.interpolate(db).x)) / 2
+                off_y = ((pa.y - linea.interpolate(da).y) + (pb.y - linea.interpolate(db).y)) / 2
+                x, y = p.x + off_x, p.y + off_y
+            else:
+                x, y = pa.x + t * (pb.x - pa.x), pa.y + t * (pb.y - pa.y)
+            seg.loc[i, ["x_civ", "y_civ"]] = [x, y]
+            seg.loc[i, "metodo_civico"] = "interpolato"
     return seg
 
 
@@ -130,15 +162,15 @@ def main(config: dict[str, Any]) -> None:
     seg["periodo_coord"] = np.where(seg["data"] >= pd.Timestamp(cfg["data_inizio_coordinate_affidabili"]),
                                     "affidabili (da nov 2025)", "non affidabili")
 
-    # Dizionario dei civici e ricollocazione.
-    p_civ = (RADICE_PROGETTO / cfg["paths"]["riferimento_posizioni"]).with_name(
-        "posizioni_riferimento_civici.parquet")
-    rif = pd.read_parquet(p_civ)
-    recenti = seg[(seg["periodo_coord"] != "non affidabili") & seg["rif_tipo"].eq("civico")][
-        ["id_incidente", "anno", "via1", "rif_numero", "x", "y"]]
-    diz = dizionario_civici(rif, recenti, idx)
-    log.info("Dizionario civici: %d civici su %d vie", len(diz), diz["chiave"].nunique())
-    seg = ricolloca_civici(seg, diz, idx)
+    # Geocodifica dei civici sugli indirizzi OSM (geocoder locale).
+    p_ind = RADICE_PROGETTO / config.get("segmenti", {}).get("indirizzi_osm", "data/raw/osm/indirizzi_roma.csv")
+    if p_ind.exists():
+        ind = carica_indirizzi(p_ind, config["crs"]["metrico"], idx)
+        log.info("Indirizzi OSM: %d civici su %d vie", len(ind), ind["chiave"].nunique())
+        seg = geocodifica_civici(seg, ind, idx)
+    else:
+        log.warning("Indirizzi OSM non trovati (%s): civici non geocodificati", p_ind)
+        seg["x_civ"], seg["y_civ"], seg["metodo_civico"] = np.nan, np.nan, None
 
     seg["usabile_black_spot"] = seg["rif_tipo"].isin(TIPI_USABILI) & seg["x_civ"].notna()
 

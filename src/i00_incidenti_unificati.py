@@ -231,14 +231,6 @@ def main(config: dict[str, Any]) -> None:
     rif[["id_incidente", "anno", "via1", "via2", "x", "y"]].to_parquet(out_rif, index=False)
     log.info("Posizioni di riferimento %s-%s (incidenti all'intersezione): %d",
              rif_da, rif_a, len(rif))
-    # Posizioni 2005-2013 degli incidenti riferiti a un civico: base per
-    # ricollocare sui civici gli incidenti degli anni con coordinate incerte.
-    civ = storico_tutto[storico_tutto["anno"].between(int(rif_da), int(rif_a))
-                        & (storico_tutto["rif_tipo"] == "civico")
-                        & storico_tutto["via1"].notna() & storico_tutto["x"].notna()]
-    civ[["id_incidente", "anno", "via1", "rif_numero", "x", "y"]].to_parquet(
-        out_rif.with_name("posizioni_riferimento_civici.parquet"), index=False)
-    log.info("Posizioni di riferimento %s-%s (incidenti a un civico): %d", rif_da, rif_a, len(civ))
     rsm = classifica_riferimento(carica_rsm(config, ultimo_storico + 1))
     df = pd.concat([storico, rsm], ignore_index=True)
     df["all_intersezione"] = ((df["localizzazione"] == "intersezione")

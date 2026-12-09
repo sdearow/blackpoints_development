@@ -172,6 +172,18 @@ eb:
   # Eventuali parametri di calcolo EB (placeholder per estensioni future).
   intervallo_confidenza: 0.95
 
+segmenti:
+  # Indirizzi OSM di Roma (Overpass, CSV @id;@lat;@lon;addr:street;addr:housenumber)
+  # per geocodificare i civici degli incidenti lungo le strade (t00).
+  indirizzi_osm: "data/raw/osm/indirizzi_roma.csv"
+  # Cluster lungo la via (t01): incidenti consecutivi sulla stessa via a non
+  # piu' di distanza_max_m l'uno dall'altro; ambito valido con almeno
+  # min_incidenti incidenti.
+  distanza_max_m: 50
+  min_incidenti: 5
+  # Ambiti piu' lunghi divisi nel distacco piu' grande tra incidenti.
+  lunghezza_max_m: 300
+
 vulnerabili:
   # Peso aggiuntivo degli incidenti con pedoni: EPDO_vulnerabile = EPDO +
   # (fattore - 1) * EPDO degli incidenti con pedoni (i03, classifiche i05).
