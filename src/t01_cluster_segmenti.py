@@ -54,8 +54,10 @@ def proietta_sulle_vie(inc: pd.DataFrame, idx: IndiceIncroci) -> pd.DataFrame:
         for i, x, y in zip(g.index, g["x_civ"], g["y_civ"]):
             p = Point(x, y)
             j = int(np.argmin([l.distance(p) for l in parti]))
-            righe.append((i, k, j, parti[j].project(p), parti[j].distance(p)))
-    pos = pd.DataFrame(righe, columns=["idx", "chiave_via", "parte", "m", "dist_civico_via_m"]).set_index("idx")
+            mp = parti[j].project(p)
+            righe.append((i, k, j, mp, parti[j].distance(p), mp < 1 or mp > parti[j].length - 1))
+    pos = pd.DataFrame(righe, columns=["idx", "chiave_via", "parte", "m", "dist_civico_via_m",
+                                       "in_fondo_al_tratto"]).set_index("idx")
     return inc.join(pos, how="inner"), parti_via
 
 
@@ -136,6 +138,16 @@ def main(config: dict[str, Any]) -> None:
     osm = carica_osm(RADICE_PROGETTO / config["intersezioni"]["rete_osm"], crs)
     idx = IndiceIncroci(osm, col_nome="nome", tutti_i_vertici=True)
     inc, parti_via = proietta_sulle_vie(usa, idx)
+    # Posizione geocodificata lontana dalla via dichiarata (civico di
+    # un'omonima o della via sbagliata): proiettata finirebbe in fondo al
+    # tratto e creerebbe ambiti fittizi.
+    # Gli edifici possono essere arretrati (consolari): fino a 150 m la
+    # proiezione sulla via e' corretta; oltre 50 m e' sospetta solo se cade
+    # in fondo al tratto di via.
+    lontani = (inc["dist_civico_via_m"] > 150) | ((inc["dist_civico_via_m"] > 50) & inc["in_fondo_al_tratto"])
+    log.info("Incidenti con civico lontano dalla via (oltre 150 m, o oltre 50 m in fondo al tratto): %d (esclusi)",
+             int(lontani.sum()))
+    inc = inc[~lontani]
     amb = cluster_lungo_via(inc, parti_via, float(cfg_s.get("distanza_max_m", 50)),
                             int(cfg_s.get("min_incidenti", 5)), config["epdo"]["pesi"],
                             float(cfg_s.get("lunghezza_max_m", 300)))

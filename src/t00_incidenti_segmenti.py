@@ -113,8 +113,11 @@ class RisolutoreVie:
     2. nome senza "Via"/"Viale"... ("Trionfale", "Ostiense");
     3. stesso nome normalizzato tra le vie degli indirizzi non presenti nella
        rete;
-    4. denominazione piu' simile tra quelle degli indirizzi (rapidfuzz,
-       similarita' >= SOGLIA e distacco >= MARGINE dal secondo nome)."""
+    4. stessa denominazione (nome senza DUG) di una sola via degli indirizzi.
+
+    La ricerca per similarita' (rapidfuzz) e' fatta solo sulla rete OSM
+    (livello "simile" di risolvi_nome): sulle sole vie degli indirizzi dava
+    abbinamenti sbagliati (82% dei civici lontani dalla via dichiarata)."""
 
     SOGLIA, MARGINE = 88, 4
 
@@ -157,12 +160,6 @@ class RisolutoreVie:
         d = self._der(self._par(via))[0]
         if d and d in self.denom and len(self.denom[d]) == 1:
             return next(iter(self.denom[d])), "denominazione indirizzi"
-        if d and len(d) >= 5:
-            from rapidfuzz import fuzz, process
-            sc = process.extract(d, self._lista, scorer=fuzz.ratio, limit=2)
-            if sc and sc[0][1] >= self.SOGLIA and (len(sc) == 1 or sc[0][1] - sc[1][1] >= self.MARGINE) \
-                    and len(self.denom[sc[0][0]]) == 1:
-                return next(iter(self.denom[sc[0][0]])), "simile indirizzi"
         return None, "assente"
 
 
@@ -227,6 +224,13 @@ def civici_da_incidenti(seg: pd.DataFrame, ris: "RisolutoreVie", periodi) -> pd.
         sel |= seg["data"].between(pd.Timestamp(da), pd.Timestamp(a) if a else seg["data"].max())
     b = seg[sel & seg["rif_tipo"].eq("civico") & seg["coord_coerenti"].fillna(False).astype(bool)
             & seg["x"].notna() & seg["rif_numero"].notna()].copy()
+    # Coordinate "di default": lo stesso punto (entro 5 m) per almeno 3 civici
+    # diversi della stessa via (es. Via Portuense, 58 civici in un punto).
+    cella = (b["x"] / 5).round().astype(int).astype(str) + "_" + (b["y"] / 5).round().astype(int).astype(str)
+    n_civ = b.groupby([b["via1"], cella])["rif_numero"].transform("nunique")
+    log.info("Civici dagli incidenti: esclusi %d incidenti in punti di default (>= 3 civici nello stesso punto)",
+             int((n_civ >= 3).sum()))
+    b = b[n_civ < 3]
     b["chiave"] = b["via1"].map(lambda v: ris.chiave(v)[0])
     b = b.dropna(subset=["chiave"])
     b["civico"] = b["rif_numero"].astype(float)
