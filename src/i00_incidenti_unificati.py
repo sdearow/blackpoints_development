@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import glob
 import logging
+import re
 import os
 import warnings
 from typing import Any
@@ -40,7 +41,7 @@ log = logging.getLogger("i00_incidenti_unificati")
 COLONNE = ["id_incidente", "fonte", "data", "anno", "via1", "via2",
            "localizzazione", "all_intersezione", "semaforizzata_dichiarata",
            "n_morti", "n_feriti", "natura_incidente", "coinvolge_pedoni",
-           "confermato", "x", "y"]
+           "confermato", "rif_campo", "rif_testo", "rif_tipo", "rif_numero", "x", "y"]
 
 
 def _localizzazione(serie: pd.Series) -> pd.Series:
@@ -69,6 +70,54 @@ def _proietta(x: pd.Series, y: pd.Series, crs_da: str, crs_a: str):
     return out_x, out_y
 
 
+_RE_CIVICO = re.compile(r"(?:\bciv(?:ico)?\.?|\bn\.|\bnr\.?|\bnumero)\s*(\d{1,5})", re.I)
+_RE_VIA_NUMERO = re.compile(r"^\s*(?:via|viale|piazza|largo|lungotevere|circonvallazione|corso|piazzale)\b[^\d]{2,60}?\s(\d{1,5})\b", re.I)
+_RE_KM = re.compile(r"\bkm\.?\s*\d|chilometr", re.I)
+_RE_PALO = re.compile(r"\bpalo\b", re.I)
+
+
+def classifica_riferimento(out: pd.DataFrame) -> pd.DataFrame:
+    """Tipo di riferimento lungo la via per gli incidenti non all'intersezione.
+
+    ``rif_tipo``: civico | palo | chilometrica | descrittiva | nessuno (e
+    ``intersezione`` per quelli all'intersezione); ``rif_numero``: civico,
+    numero del palo o chilometrica. Il campo strutturato (storico strada02,
+    RSM Corrispondenza) prevale; se e' vuoto si legge il testo libero
+    (``Civ 169``, ``Prossimita' civico 280``, ``Via Casilina 1214``)."""
+    campo = out["rif_campo"].fillna("").astype(str).str.lower()
+    testo = out["rif_testo"].fillna("").astype(str)
+    num = pd.to_numeric(out["rif_numero_raw"].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+    tipo = pd.Series("nessuno", index=out.index, dtype=object)
+    numero = pd.Series(np.nan, index=out.index)
+    m_civ = campo.str.contains("civico")
+    m_palo = campo.str.contains("palo")
+    m_km = campo.str.contains("chilometr")
+    tipo[m_civ & (num > 0)] = "civico"
+    tipo[m_palo] = "palo"
+    tipo[m_km] = "chilometrica"
+    numero[m_civ | m_palo | m_km] = num[m_civ | m_palo | m_km]
+    # Campo strutturato vuoto (o civico senza numero): testo libero.
+    resto = (tipo == "nessuno") & (testo.str.strip() != "")
+    civ_t = testo.str.extract(_RE_CIVICO)[0]
+    via_t = testo.str.extract(_RE_VIA_NUMERO)[0]
+    n_t = pd.to_numeric(civ_t.fillna(via_t), errors="coerce")
+    km_t = testo.str.contains(_RE_KM)
+    palo_t = testo.str.contains(_RE_PALO)
+    sel = resto & n_t.gt(0) & ~km_t & ~palo_t
+    tipo[sel], numero[sel] = "civico", n_t[sel]
+    tipo[resto & ~sel & km_t] = "chilometrica"
+    tipo[resto & ~sel & ~km_t & palo_t] = "palo"
+    tipo[resto & (tipo == "nessuno")] = "descrittiva"
+    # Senza riferimento lungo la via ma con una seconda via: vicino a un
+    # incrocio ("in prossimita'" / "in corrispondenza" di via2).
+    tipo[(tipo == "nessuno") & out["via2"].notna()] = "vicino_incrocio"
+    tipo[out["localizzazione"] == "intersezione"] = "intersezione"
+    out = out.copy()
+    out["rif_tipo"] = tipo
+    out["rif_numero"] = numero
+    return out.drop(columns=["rif_numero_raw"])
+
+
 def carica_storico(config: dict[str, Any], anno_inizio: int, anno_fine: int) -> pd.DataFrame:
     """Vecchio tracciato, un record per incidente (dedup di s00)."""
     df = carica_incidenti_grezzi(config)
@@ -92,6 +141,12 @@ def carica_storico(config: dict[str, Any], anno_inizio: int, anno_fine: int) -> 
     out["coinvolge_pedoni"] = out["natura_incidente"].fillna("").str.contains(
         "pedon", case=False)
     out["confermato"] = pd.NA
+    # Riferimento lungo la via (incidenti non all'intersezione): tipo
+    # ("del civico n.", "del palo della luce n.", "della chilometrica"),
+    # numero (nel campo chilometrica per tutti i tipi) e testo libero.
+    out["rif_campo"] = df.get("strada02")
+    out["rif_numero_raw"] = df.get("chilometrica")
+    out["rif_testo"] = df.get("da_specificare")
     out["x"], out["y"] = _proietta(df["x"], df["y"], config["crs"]["dato_incidenti"],
                                    config["crs"]["metrico"])
     return out
@@ -142,6 +197,11 @@ def carica_rsm(config: dict[str, Any], anno_inizio: int) -> pd.DataFrame:
         out["natura_incidente"].fillna("").str.contains("pedon", case=False)
         | pedoni.reindex(out.index).fillna(False).astype(bool))
     out["confermato"] = df["Confermato"]
+    corr = df["Corrispondenza"].fillna("")
+    out["rif_campo"] = _vuoto_a_nan(corr)
+    out["rif_numero_raw"] = np.where(corr.str.lower().str.contains("chilometr"), df["Chilometrica"],
+                                     np.where(df["Civico"].str.strip() != "", df["Civico"], df["Chilometrica"]))
+    out["rif_testo"] = _vuoto_a_nan(df["DaSpecificare"])
     lat = pd.to_numeric(df["Latitudine"].str.replace(",", "."), errors="coerce")
     lon = pd.to_numeric(df["Longitudine"].str.replace(",", "."), errors="coerce")
     fuori = ~(lat.between(41.5, 42.3) & lon.between(12.1, 13.0))
@@ -159,7 +219,8 @@ def main(config: dict[str, Any]) -> None:
     ultimo_storico = int(cfg["anno_ultimo_storico"])
 
     rif_da, rif_a = cfg.get("anni_coordinate_affidabili_storico", [inizio.year, inizio.year - 1])
-    storico_tutto = carica_storico(config, min(int(rif_da), inizio.year), ultimo_storico)
+    storico_tutto = classifica_riferimento(
+        carica_storico(config, min(int(rif_da), inizio.year), ultimo_storico))
     storico = storico_tutto[storico_tutto["anno"] >= inizio.year]
     rif = storico_tutto[storico_tutto["anno"].between(int(rif_da), int(rif_a))
                         & (storico_tutto["localizzazione"] == "intersezione")
@@ -170,7 +231,15 @@ def main(config: dict[str, Any]) -> None:
     rif[["id_incidente", "anno", "via1", "via2", "x", "y"]].to_parquet(out_rif, index=False)
     log.info("Posizioni di riferimento %s-%s (incidenti all'intersezione): %d",
              rif_da, rif_a, len(rif))
-    rsm = carica_rsm(config, ultimo_storico + 1)
+    # Posizioni 2005-2013 degli incidenti riferiti a un civico: base per
+    # ricollocare sui civici gli incidenti degli anni con coordinate incerte.
+    civ = storico_tutto[storico_tutto["anno"].between(int(rif_da), int(rif_a))
+                        & (storico_tutto["rif_tipo"] == "civico")
+                        & storico_tutto["via1"].notna() & storico_tutto["x"].notna()]
+    civ[["id_incidente", "anno", "via1", "rif_numero", "x", "y"]].to_parquet(
+        out_rif.with_name("posizioni_riferimento_civici.parquet"), index=False)
+    log.info("Posizioni di riferimento %s-%s (incidenti a un civico): %d", rif_da, rif_a, len(civ))
+    rsm = classifica_riferimento(carica_rsm(config, ultimo_storico + 1))
     df = pd.concat([storico, rsm], ignore_index=True)
     df["all_intersezione"] = ((df["localizzazione"] == "intersezione")
                               & df["via1"].notna() & df["via2"].notna())
@@ -183,6 +252,7 @@ def main(config: dict[str, Any]) -> None:
              int((df["fonte"] == "storico").sum()), int((df["fonte"] == "rsm").sum()))
     log.info("  per anno: %s", df.groupby("anno").size().to_dict())
     log.info("  all'intersezione con via1+via2: %d", int(df["all_intersezione"].sum()))
+    log.info("  riferimento lungo la via: %s", df["rif_tipo"].value_counts().to_dict())
     log.info("  periodo: %s -> %s", df["data"].min().date(), df["data"].max().date())
 
     out = RADICE_PROGETTO / cfg["paths"]["incidenti"]
