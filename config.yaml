@@ -183,6 +183,9 @@ segmenti:
   min_incidenti: 5
   # Ambiti piu' lunghi divisi nel distacco piu' grande tra incidenti.
   lunghezza_max_m: 300
+  # Finestre con coordinate buone: i civici degli incidenti di questi periodi
+  # (a meno di 50 m dalla via) servono a geocodificare i civici che OSM non ha.
+  periodi_coordinate_buone: [["2019-01-01", "2022-03-31"], ["2025-11-01", null]]
 
 vulnerabili:
   # Peso aggiuntivo degli incidenti con pedoni: EPDO_vulnerabile = EPDO +
