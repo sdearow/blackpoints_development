@@ -649,6 +649,13 @@ def tab_decisionale() -> html.Div:
 # Tab Classifiche — liste top X dei black spot (intersezioni)
 # =====================================================================
 
+CLASSIFICHE_SEG_DASH = [
+    {"label": " Numero di incidenti", "value": "incidenti"},
+    {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
+    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
+    {"label": " Densita' (incidenti per 100 m)", "value": "densita"},
+]
+
 CLASSIFICHE_DASH = [
     {"label": " Eccesso EPDO (tra i 500 siti con piu' incidenti)", "value": "eccesso_EPDO"},
     {"label": " Numero di incidenti", "value": "incidenti"},
@@ -666,7 +673,14 @@ def tab_classifiche() -> html.Div:
                 [
                     html.Div(
                         [
-                            html.P("Classifica", style=STILE_TITOLO_CARD),
+                            html.P("Siti", style=STILE_TITOLO_CARD),
+                            dcc.RadioItems(id="cls-tipo",
+                                           options=[{"label": " Intersezioni", "value": "intersezioni"},
+                                                    {"label": " Tratti di strada (ambiti lungo la via)",
+                                                     "value": "segmenti"}],
+                                           value="intersezioni", labelStyle=stile_label,
+                                           inputStyle={"marginRight": "6px"}),
+                            html.P("Classifica", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
                             dcc.RadioItems(id="cls-classifica", options=CLASSIFICHE_DASH,
                                            value="eccesso_EPDO", labelStyle=stile_label,
                                            inputStyle={"marginRight": "6px"}),

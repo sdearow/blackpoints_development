@@ -114,8 +114,17 @@ def carica_indirizzi(percorso, crs: str, idx: IndiceIncroci) -> pd.DataFrame:
         if ind.empty:
             raise ValueError(f"{percorso}: nessun indirizzo (elements vuoto)")
     else:
-        ind = pd.read_csv(percorso, sep=";", dtype=str, keep_default_na=False)
-        ind.columns = [c.lstrip("@").replace("addr:", "") for c in ind.columns]
+        # CSV di Overpass @id;@lat;@lon;addr:street;addr:housenumber. Il
+        # civico puo' contenere ';' (piu' civici: "1;3"): si tiene tutto cio'
+        # che segue la via, poi il primo numero.
+        righe = []
+        with open(percorso, encoding="utf-8") as fh:
+            next(fh)
+            for riga in fh:
+                parti = riga.rstrip("\n").split(";")
+                if len(parti) >= 5:
+                    righe.append((parti[1], parti[2], parti[3].strip('"'), ";".join(parti[4:]).strip('"')))
+        ind = pd.DataFrame(righe, columns=["lat", "lon", "street", "housenumber"])
     ind["civico"] = ind["housenumber"].map(_numero)
     ind = ind[ind["civico"].notna() & (ind["street"].str.strip() != "")
               & (ind["lat"] != "") & (ind["lon"] != "")].copy()
@@ -129,7 +138,7 @@ def carica_indirizzi(percorso, crs: str, idx: IndiceIncroci) -> pd.DataFrame:
 
 
 def geocodifica_civici(seg: pd.DataFrame, ind: pd.DataFrame, idx: IndiceIncroci,
-                       max_salto: int = 60) -> pd.DataFrame:
+                       max_salto: int = 60, max_vicino: int = 10) -> pd.DataFrame:
     """Geocoder locale sugli indirizzi OSM: civico presente -> sua posizione;
     altrimenti interpolazione lungo la via tra i due civici OSM dello stesso
     lato (pari / dispari) piu' vicini per numero, se distano al massimo
@@ -157,13 +166,22 @@ def geocodifica_civici(seg: pd.DataFrame, ind: pd.DataFrame, idx: IndiceIncroci,
                 seg.loc[i, ["x_civ", "y_civ"]] = [esatto["x"].iloc[0], esatto["y"].iloc[0]]
                 seg.loc[i, "metodo_civico"] = "civico OSM"
                 continue
-            lato = noti[noti["civico"] % 2 == num % 2]
-            sotto, sopra = lato[lato["civico"] < num], lato[lato["civico"] > num]
-            if not (len(sotto) and len(sopra)):
+            # Interpolazione: prima sullo stesso lato (pari / dispari), poi con
+            # i civici di entrambi i lati; altrimenti il civico piu' vicino se
+            # dista al massimo ``max_vicino`` numeri.
+            coppia = None
+            for lato in (noti[noti["civico"] % 2 == num % 2], noti):
+                sotto, sopra = lato[lato["civico"] < num], lato[lato["civico"] > num]
+                if len(sotto) and len(sopra) and sopra.iloc[0]["civico"] - sotto.iloc[-1]["civico"] <= max_salto:
+                    coppia = (sotto.iloc[-1], sopra.iloc[0])
+                    break
+            if coppia is None:
+                vic = noti.iloc[(noti["civico"] - num).abs().argsort()[:1]]
+                if len(vic) and abs(vic["civico"].iloc[0] - num) <= max_vicino:
+                    seg.loc[i, ["x_civ", "y_civ"]] = [vic["x"].iloc[0], vic["y"].iloc[0]]
+                    seg.loc[i, "metodo_civico"] = "civico vicino"
                 continue
-            a, b = sotto.iloc[-1], sopra.iloc[0]
-            if b["civico"] - a["civico"] > max_salto:
-                continue
+            a, b = coppia
             t = (num - a["civico"]) / (b["civico"] - a["civico"])
             pa, pb = Point(a["x"], a["y"]), Point(b["x"], b["y"])
             linea = geom

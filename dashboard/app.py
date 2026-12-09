@@ -233,6 +233,15 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
             log.info("Classifiche %s: %d siti", nome, len(d))
         classifiche = dict(sorted(classifiche.items(), key=lambda kv: not kv[0].startswith("completo"))) or None
         layouts.PERIODI = list(classifiche) if classifiche else []
+        # Ambiti lungo le strade (t01), per periodo.
+        seg = {}
+        for p_seg in sorted((_RADICE / "data" / "processed").glob("classifiche_segmenti*.parquet")):
+            d = pd.read_parquet(p_seg)
+            if len(d):
+                seg[str(d["periodo"].iloc[0])] = d
+                log.info("Ambiti stradali %s: %d", d["periodo"].iloc[0], len(d))
+        if classifiche is not None:
+            classifiche["__segmenti__"] = seg
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

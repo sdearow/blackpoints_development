@@ -106,6 +106,10 @@ def cluster_lungo_via(inc: pd.DataFrame, parti_via: dict, distanza_max: float,
             "n_incidenti": len(g), "n_mortali": int(g["mortale"].sum()), "n_feriti": int(g["ferito"].sum()),
             "n_pedoni": int(g["ped"].sum()), "EPDO": int(g["epdo"].sum()), "EPDO_pedoni": int(g["epdo_ped"].sum()),
             "incidenti_per_100m": round(100 * len(g) / max(b - a, 20), 2),
+            # Civici troppo distanti per numero rispetto alla lunghezza del
+            # tratto: numerazione OSM incoerente o vie omonime da verificare.
+            "verifica": ("da controllare" if (g["rif_numero"].max() - g["rif_numero"].min())
+                         > max(100, 2 * (b - a)) else "ok"),
             **{f"inc_{a_}": int((g["anno"] == a_).sum()) for a_ in sorted(inc["anno"].unique())},
             "geometry": geom,
         })
