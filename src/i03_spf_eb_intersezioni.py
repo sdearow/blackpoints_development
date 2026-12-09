@@ -346,9 +346,10 @@ def dividi_gruppi_ampi(df: gpd.GeoDataFrame, diametro_max_m: float) -> pd.Series
     out = pd.Series(np.nan, index=df.index)
     nuovo = 0
     for _, g in df[df["gruppo_piazza"].notna()].groupby("gruppo_piazza"):
-        unita = g.groupby("incrocio")
-        centri = unita.apply(lambda u: (u.geometry.x.mean(), u.geometry.y.mean()))
-        xy = np.array(centri.tolist())
+        cx = g.geometry.x.groupby(g["incrocio"]).mean()
+        cy = g.geometry.y.groupby(g["incrocio"]).mean()
+        centri = pd.Series(list(zip(cx, cy)), index=cx.index)
+        xy = np.c_[cx.to_numpy(), cy.to_numpy()]
         lab_u = (fcluster(linkage(xy, "complete"), diametro_max_m, "distance")
                  if len(xy) > 1 else np.array([1]))
         lab = g["incrocio"].map(dict(zip(centri.index, lab_u)))
