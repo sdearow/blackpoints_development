@@ -218,9 +218,14 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     solo_int = cfg_dash.get("modalita", "completa") == "intersezioni"
     layouts.SOLO_INTERSEZIONI = solo_int
 
+    classifiche = None
     if solo_int:
         df = _carica_intersezioni(
             _RADICE / config["intersezioni"]["paths"]["priorita"])
+        p_cls = _RADICE / "data" / "processed" / "classifiche_intersezioni.parquet"
+        if p_cls.exists():
+            classifiche = pd.read_parquet(p_cls)
+            log.info("Classifiche: %d siti", len(classifiche))
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:
@@ -239,7 +244,7 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     )
     app.layout = costruisci_layout(mostra_moduli_pss=mostra_pss)
     registra_callbacks(app, df, equita=equita, scenari=scenari,
-                       valutazioni=valutazioni)
+                       valutazioni=valutazioni, classifiche=classifiche)
     return app
 
 

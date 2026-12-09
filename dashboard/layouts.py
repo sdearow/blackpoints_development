@@ -639,6 +639,97 @@ def tab_decisionale() -> html.Div:
 
 
 # =====================================================================
+# Tab Classifiche — liste top X dei black spot (intersezioni)
+# =====================================================================
+
+CLASSIFICHE_DASH = [
+    {"label": " Eccesso EPDO (tra i 500 siti con piu' incidenti)", "value": "eccesso_EPDO"},
+    {"label": " Numero di incidenti", "value": "incidenti"},
+    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
+    {"label": " Eccesso EPDO con pedoni x5 (utenti vulnerabili)", "value": "eccesso_EPDO_vulnerabile"},
+]
+
+
+def tab_classifiche() -> html.Div:
+    stile_label = {"display": "block", "color": "#cdd6f4", "fontSize": "13px",
+                   "marginBottom": "4px"}
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.P("Classifica", style=STILE_TITOLO_CARD),
+                            dcc.RadioItems(id="cls-classifica", options=CLASSIFICHE_DASH,
+                                           value="eccesso_EPDO", labelStyle=stile_label,
+                                           inputStyle={"marginRight": "6px"}),
+                        ],
+                        style={**STILE_CARD, "flex": "2", "minWidth": "300px"},
+                    ),
+                    html.Div(
+                        [
+                            html.P("Primi X siti", style=STILE_TITOLO_CARD),
+                            dcc.Input(id="cls-top", type="number", min=1, max=500, step=1, value=100,
+                                      debounce=True,
+                                      style={"width": "100px", "fontSize": "15px", "padding": "6px",
+                                             "backgroundColor": "#313244", "color": "#cdd6f4",
+                                             "border": "1px solid #45475a", "borderRadius": "6px"}),
+                            html.P("Categoria", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
+                            dcc.Checklist(
+                                id="cls-categoria",
+                                options=[{"label": " Semaforizzate", "value": "semaforizzata"},
+                                         {"label": " Non sem., rete principale", "value": "non_sem_principale"},
+                                         {"label": " Non sem., locali", "value": "non_sem_locale"}],
+                                value=["semaforizzata", "non_sem_principale", "non_sem_locale"],
+                                labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
+                        ],
+                        style={**STILE_CARD, "flex": "1", "minWidth": "220px"},
+                    ),
+                    html.Div(
+                        [
+                            html.P("Riepilogo", style=STILE_TITOLO_CARD),
+                            html.Div(id="cls-riepilogo", style={"color": "#cdd6f4", "fontSize": "13px"}),
+                            html.Button("Scarica la lista (CSV)", id="cls-scarica",
+                                        style={"marginTop": "12px", "padding": "8px 12px",
+                                               "backgroundColor": "#89b4fa", "color": "#11111b",
+                                               "border": "none", "borderRadius": "6px",
+                                               "fontWeight": "600", "cursor": "pointer"}),
+                            dcc.Download(id="cls-download"),
+                        ],
+                        style={**STILE_CARD, "flex": "2", "minWidth": "260px"},
+                    ),
+                ],
+                style={"display": "flex", "gap": "12px", "flexWrap": "wrap"},
+            ),
+            html.Div(
+                [
+                    html.Div(
+                        dcc.Graph(id="cls-mappa", style={"height": "640px"},
+                                  config={"scrollZoom": True}),
+                        style={**STILE_CARD, "flex": "3", "minWidth": "360px"},
+                    ),
+                    html.Div(
+                        html.Div(id="cls-tabella"),
+                        style={**STILE_CARD, "flex": "2", "minWidth": "360px",
+                               "maxHeight": "672px", "overflowY": "auto"},
+                    ),
+                ],
+                style={"display": "flex", "gap": "12px", "flexWrap": "wrap"},
+            ),
+            html.P(
+                "Siti = incroci, con i nodi della stessa piazza o dello stesso incrocio "
+                "spezzato (carreggiate separate) uniti. EPDO: mortale 12, ferito 3, solo "
+                "danni 1. Eccesso: incidenti oltre l'atteso del modello per incroci simili. "
+                "'Da controllare': localizzazione o assegnazione degli incidenti da verificare "
+                "(step i05/i06). Periodo gennaio 2019 - ultimo dato disponibile.",
+                style={"color": "#6c7086", "fontSize": "12px", "padding": "0 4px"},
+            ),
+        ],
+        style={"padding": "12px", "backgroundColor": "#181825"},
+    )
+
+
+# =====================================================================
 # Layout principale
 # =====================================================================
 
@@ -677,8 +768,11 @@ def costruisci_layout(mostra_moduli_pss: bool = False) -> html.Div:
                     html.Div(
                         dcc.Tabs(
                             id="tabs-principale",
-                            value="mappa",
+                            value="classifiche" if SOLO_INTERSEZIONI else "mappa",
                             children=[
+                                *([dcc.Tab(label="Classifiche", value="classifiche",
+                                           style=tab_style, selected_style=tab_selected)]
+                                  if SOLO_INTERSEZIONI else []),
                                 dcc.Tab(label="Mappa", value="mappa",
                                         style=tab_style, selected_style=tab_selected),
                                 dcc.Tab(label="Analisi SPF", value="spf",

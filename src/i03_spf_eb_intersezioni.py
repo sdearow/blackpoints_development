@@ -98,11 +98,16 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float,
     ass = inc[inc["esito"] == "assegnato"].copy()
     ass["mortale"] = ass["n_morti"] > 0
     ass["ferito"] = (ass["n_feriti"] > 0) & ~ass["mortale"]
+    ped = ass["coinvolge_pedoni"].fillna(False).astype(bool)
+    ass["ped_mortale"] = ped & ass["mortale"]
+    ass["ped_ferito"] = ped & ass["ferito"]
     conta = ass.groupby("id_int").agg(
         n_incidenti=("id_incidente", "size"),
         n_mortali=("mortale", "sum"),
         n_feriti=("ferito", "sum"),
         n_pedoni=("coinvolge_pedoni", "sum"),
+        n_pedoni_mortali=("ped_mortale", "sum"),
+        n_pedoni_feriti=("ped_ferito", "sum"),
         n_incidenti_storico=("fonte", lambda s: int((s == "storico").sum())),
     )
     conta["n_solo_danni"] = conta["n_incidenti"] - conta["n_mortali"] - conta["n_feriti"]
@@ -110,7 +115,7 @@ def prepara_dataset(inter: gpd.GeoDataFrame, inc: pd.DataFrame, n_anni: float,
     conta["quota_sem_dichiarata"] = ass.groupby("id_int")["semaforizzata_dichiarata"].mean()
     df = inter.join(conta, on="id_int")
     for c in ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
-              "n_incidenti_storico"]:
+              "n_incidenti_storico", "n_pedoni_mortali", "n_pedoni_feriti"]:
         df[c] = df[c].fillna(0).astype(int)
     df = semafori_da_incidenti(df, config)
     df["n_anni"] = n_anni
@@ -245,7 +250,29 @@ def fasce_su_eccesso(pr: pd.DataFrame) -> pd.Series:
 PREFISSI_PIAZZA = ("piazza", "piazzale", "piazzetta", "largo")
 DIAMETRO_MAX_INCROCIO_M = 150.0
 SOMMATE = ["n_incidenti", "n_mortali", "n_feriti", "n_pedoni", "n_solo_danni",
+           "n_pedoni_mortali", "n_pedoni_feriti",
            "n_incidenti_storico", "n_fermate_tpl"]
+
+
+def metriche_vulnerabili(d: pd.DataFrame, pesi: dict[str, float], fattore: float) -> pd.DataFrame:
+    """Utenti vulnerabili (pedoni).
+
+    - ``EPDO_pedoni``: incidenti con pedoni pesati per gravita' (stessi pesi
+      EPDO: mortale, ferito, solo danni);
+    - ``EPDO_vulnerabile``: EPDO del sito con gli incidenti con pedoni pesati
+      ``fattore`` volte (EPDO + (fattore - 1) * EPDO_pedoni);
+    - ``excess_EPDO_vulnerabile``: eccesso EB (incidenti) per il peso medio
+      vulnerabile per incidente, come ``excess_EPDO_i`` con il peso EPDO."""
+    d = d.copy()
+    pm = d["n_pedoni_mortali"].fillna(0)
+    pf = d["n_pedoni_feriti"].fillna(0)
+    pd_ = (d["n_pedoni"].fillna(0) - pm - pf).clip(lower=0)
+    d["EPDO_pedoni"] = pesi["mortale"] * pm + pesi["feriti"] * pf + pesi["solo_danni"] * pd_
+    d["EPDO_vulnerabile"] = d["EPDO_i"] + (fattore - 1) * d["EPDO_pedoni"]
+    n = d["n_incidenti"].astype(float)
+    peso = np.where(n > 0, d["EPDO_vulnerabile"] / n.where(n > 0, 1), 0.0)
+    d["excess_EPDO_vulnerabile"] = d["excess_i"].fillna(0) * peso
+    return d
 
 
 def gruppi_piazze(df: gpd.GeoDataFrame, raggio_m: float,
@@ -425,7 +452,8 @@ def main(config: dict[str, Any]) -> None:
         return p
 
     # Layer "intersezioni": un record per nodo (calibrazione, i04).
-    pr = priorita(df[df["in_modello"]])
+    fattore_ped = float(config.get("vulnerabili", {}).get("fattore_pedoni", 5))
+    pr = metriche_vulnerabili(priorita(df[df["in_modello"]]), config["epdo"]["pesi"], fattore_ped)
     log.info("Priorita' per nodo: %s", riassumi_priorita(pr))
     # Layer "siti": nodi della stessa piazza uniti (lista, dashboard, i05).
     raggio = float(cfg.get("raggio_piazza_m", 150))
@@ -434,7 +462,7 @@ def main(config: dict[str, Any]) -> None:
                           float(cfg.get("diametro_max_sito_m", 80)))
     siti = arricchisci_con_eb_epdo(siti, config["epdo"]["pesi"], config["epdo"]["costi_sociali_eur"])
     siti["costo_sociale_eccesso_eur_anno"] = siti["costo_sociale_eccesso_eur"] / n_anni
-    siti = priorita(siti)
+    siti = metriche_vulnerabili(priorita(siti), config["epdo"]["pesi"], fattore_ped)
     piazze = siti[siti["n_nodi"] > 1]
     log.info("Nodi uniti (piazze, stesse vie): %d siti da %d nodi (entro %.0f m); siti totali %d. Primi 200: %d piazze",
              len(piazze), int(piazze["n_nodi"].sum()), raggio, len(siti),

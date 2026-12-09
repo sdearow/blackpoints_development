@@ -172,6 +172,11 @@ eb:
   # Eventuali parametri di calcolo EB (placeholder per estensioni future).
   intervallo_confidenza: 0.95
 
+vulnerabili:
+  # Peso aggiuntivo degli incidenti con pedoni: EPDO_vulnerabile = EPDO +
+  # (fattore - 1) * EPDO degli incidenti con pedoni (i03, classifiche i05).
+  fattore_pedoni: 5
+
 epdo:
   # Pesi EPDO per la prioritizzazione (Hauer 1997, AASHTO).
   # Scelti per il ranking EB: rapporti moderati che evitano che un singolo

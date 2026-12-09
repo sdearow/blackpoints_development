@@ -137,8 +137,9 @@ def registra_callbacks(
     equita: dict | None = None,
     scenari: dict | None = None,
     valutazioni: pd.DataFrame | None = None,
+    classifiche: pd.DataFrame | None = None,
 ) -> None:
-    from dashboard.layouts import (tab_mappa, tab_spf, tab_eb,
+    from dashboard.layouts import (tab_mappa, tab_spf, tab_eb, tab_classifiche,
                                    tab_sensitivita, tab_decisionale,
                                    tab_equita, tab_scenari,
                                    tab_valutazione)
@@ -151,6 +152,12 @@ def registra_callbacks(
         Input("tabs-principale", "value"),
     )
     def cambia_tab(valore: str) -> Any:
+        if valore == "classifiche":
+            if classifiche is None:
+                return _msg_placeholder(
+                    "Classifiche non trovate: eseguire prima i05_verifica_priorita "
+                    "(run_pipeline_intersezioni).")
+            return tab_classifiche()
         if valore == "mappa":
             return tab_mappa()
         if valore == "spf":
@@ -180,6 +187,8 @@ def registra_callbacks(
             return tab_valutazione()
         return tab_decisionale()
 
+    if classifiche is not None:
+        _registra_callbacks_classifiche(app, classifiche)
     if equita is not None:
         _registra_callbacks_equita(app, equita)
     if scenari is not None:
@@ -1419,3 +1428,117 @@ def _registra_callbacks_valutazione(app: Any, val: pd.DataFrame) -> None:
                         "overflow": "hidden", "textOverflow": "ellipsis"},
         )
         return fig, riepilogo, fig_f, tabella
+
+
+# ---------------------------------------------------------------------------
+# Tab Classifiche: liste top X dei black spot
+# ---------------------------------------------------------------------------
+
+# classifica -> (colonna del rango, metrica principale, etichetta metrica)
+_CLASSIFICHE = {
+    "eccesso_EPDO": ("rango_eccesso_EPDO", "excess_EPDO_i", "Eccesso EPDO"),
+    "incidenti": ("rango_incidenti", "n_incidenti", "Incidenti"),
+    "pedoni_EPDO": ("rango_pedoni_EPDO", "EPDO_pedoni", "EPDO pedoni"),
+    "eccesso_EPDO_vulnerabile": ("rango_eccesso_EPDO_vulnerabile", "excess_EPDO_vulnerabile",
+                                 "Eccesso EPDO vulnerabile"),
+}
+_CAT_NOMI = {"semaforizzata": "Semaforizzato", "non_sem_principale": "Non sem., principale",
+             "non_sem_locale": "Non sem., locale"}
+
+
+def _lista_classifica(cls: pd.DataFrame, classifica: str, top: int, categorie: list) -> pd.DataFrame:
+    col_rango = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])[0]
+    d = cls[cls[col_rango].le(int(top or 100))].sort_values(col_rango)
+    if categorie is not None:
+        d = d[d["spf_categoria"].isin(categorie)]
+    return d
+
+
+def _registra_callbacks_classifiche(app: Any, cls: pd.DataFrame) -> None:
+    @app.callback(
+        Output("cls-mappa", "figure"),
+        Output("cls-tabella", "children"),
+        Output("cls-riepilogo", "children"),
+        Input("cls-classifica", "value"),
+        Input("cls-top", "value"),
+        Input("cls-categoria", "value"),
+    )
+    def aggiorna_classifica(classifica, top, categorie):
+        try:
+            col_rango, metrica, etichetta = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])
+            d = _lista_classifica(cls, classifica, top, categorie)
+            if d.empty:
+                return _figura_vuota("Nessun sito"), _msg_placeholder("Nessun sito."), ""
+            v = d[metrica].astype(float)
+            dimensione = 6 + 22 * np.sqrt(d["n_incidenti"].clip(lower=0) / max(cls["n_incidenti"].max(), 1))
+            hover = [
+                f"<b>{int(r[col_rango])}. {r['toponimo']}</b><br>{_CAT_NOMI.get(r['spf_categoria'], r['spf_categoria'])}"
+                f"<br>Incidenti {int(r['n_incidenti'])} (pedoni {int(r['n_pedoni'])})"
+                f"<br>EPDO {r['EPDO_i']:.0f} | EPDO pedoni {r['EPDO_pedoni']:.0f}"
+                f"<br>Ecc. EPDO {r['excess_EPDO_i']:.1f} | Ecc. vulnerabile {r['excess_EPDO_vulnerabile']:.1f}"
+                + (f"<br><span style='color:#f38ba8'>Da controllare</span>" if r.get("verifica") == "da controllare" else "")
+                for _, r in d.iterrows()]
+            fig = go.Figure(_ScatterMap(
+                lat=d["lat"], lon=d["lon"], mode="markers",
+                marker=dict(size=dimensione, color=v, colorscale="YlOrRd", cmin=float(min(v.min(), 0)),
+                            cmax=float(v.max()), opacity=0.9,
+                            colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
+                                          tickfont=dict(color=_TESTO))),
+                text=hover, hoverinfo="text", customdata=d["id_int"]))
+            fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
+                              **{_MAP_KEY: dict(style="carto-darkmatter",
+                                                center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
+                                                zoom=10)})
+            tab = d.assign(categoria=d["spf_categoria"].map(_CAT_NOMI))
+            colonne = [(col_rango, "Pos."), ("toponimo", "Sito"), ("categoria", "Categoria"),
+                       ("n_incidenti", "Inc."), ("n_pedoni", "Pedoni"), ("EPDO_i", "EPDO"),
+                       ("EPDO_pedoni", "EPDO ped."), ("excess_EPDO_i", "Ecc. EPDO"),
+                       ("excess_EPDO_vulnerabile", "Ecc. vuln."), ("andamento", "Andamento dal 2023"),
+                       ("verifica", "Verifica"), ("intervento", "Intervento")]
+            colonne = [(c, n) for c, n in colonne if c in tab.columns]
+            tab = tab[[c for c, _ in colonne]].round(1)
+            tabella = dash_table.DataTable(
+                data=tab.to_dict("records"),
+                columns=[{"name": n, "id": c} for c, n in colonne],
+                page_size=25, sort_action="native", filter_action="native",
+                style_header={"backgroundColor": "#313244", "color": _TESTO, "fontWeight": "600",
+                              "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
+                style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
+                            "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px",
+                            "whiteSpace": "normal", "height": "auto", "maxWidth": "260px"},
+                style_cell_conditional=[
+                    {"if": {"column_id": c}, "textAlign": "left"}
+                    for c in ["toponimo", "categoria", "andamento", "verifica", "intervento"]
+                ] + [{"if": {"column_id": "toponimo"}, "minWidth": "220px", "fontFamily": "Inter, sans-serif",
+                      "fontSize": "12px"}],
+                style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"',
+                                                "column_id": "verifica"}, "color": "#f38ba8"}],
+            )
+            n = len(d)
+            riep = [
+                html.Div(f"{n} siti: {int(d['n_incidenti'].sum()):,} incidenti, "
+                         f"{int(d['n_pedoni'].sum())} con pedoni".replace(",", ".")),
+                html.Div(f"Categorie: " + ", ".join(f"{_CAT_NOMI.get(k, k)} {v}"
+                                                   for k, v in d["spf_categoria"].value_counts().items())),
+                html.Div(f"Da controllare: {int((d['verifica'] == 'da controllare').sum())}"
+                         f" | con intervento: {int((d['intervento'].fillna('') != '').sum())}"),
+            ]
+            return fig, tabella, riep
+        except Exception:
+            log.error("Errore classifiche:\n%s", traceback.format_exc())
+            return _figura_vuota("Errore"), _msg_placeholder("Errore nel calcolo."), ""
+
+    @app.callback(
+        Output("cls-download", "data"),
+        Input("cls-scarica", "n_clicks"),
+        State("cls-classifica", "value"),
+        State("cls-top", "value"),
+        State("cls-categoria", "value"),
+        prevent_initial_call=True,
+    )
+    def scarica_classifica(_, classifica, top, categorie):
+        d = _lista_classifica(cls, classifica, top, categorie)
+        col_rango = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])[0]
+        d = d[[col_rango] + [c for c in d.columns if c != col_rango and not c.startswith("rango_")]]
+        return dict(content=d.to_csv(index=False, sep=";", decimal=","),
+                    filename=f"top{int(top or 100)}_{classifica}.csv")
