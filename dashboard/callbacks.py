@@ -17,7 +17,7 @@ try:
 except ImportError:
     sp_stats = None
 
-from dashboard.layouts import COLORI_FASCE, ORDINE_FASCE
+from dashboard.layouts import COLORI_FASCE, CRITERI_DASH, ORDINE_FASCE
 
 log = logging.getLogger("dashboard.callbacks")
 
@@ -1431,332 +1431,280 @@ def _registra_callbacks_valutazione(app: Any, val: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tab Classifiche: liste top X dei black spot
+# Tab Classifiche: liste top X dei black spot (c01_classifiche_combinate)
 # ---------------------------------------------------------------------------
 
-# classifica -> (colonna del rango, metrica principale, etichetta metrica)
-_CLASSIFICHE = {
-    "eccesso_EPDO": ("rango_eccesso_EPDO", "excess_EPDO_i", "Eccesso EPDO"),
-    "incidenti": ("rango_incidenti", "n_incidenti", "Incidenti"),
-    "pedoni_EPDO": ("rango_pedoni_EPDO", "EPDO_pedoni", "EPDO pedoni"),
-    "eccesso_EPDO_vulnerabile": ("rango_eccesso_EPDO_vulnerabile", "excess_EPDO_vulnerabile",
-                                 "Eccesso EPDO vulnerabile"),
+# criterio -> (metrica per il colore, etichetta)
+_CRITERI = {
+    "eccesso": ("eccesso_EPDO", "Eccesso EPDO"),
+    "incidenti": ("n_incidenti", "Incidenti"),
+    "vulnerabili": ("eccesso_EPDO_vulnerabile", "Eccesso EPDO, pedoni x5"),
+    "pedoni": ("EPDO_pedoni", "EPDO pedoni"),
 }
-_CAT_NOMI = {"semaforizzata": "Semaforizzato", "non_sem_principale": "Non sem., principale",
-             "non_sem_locale": "Non sem., locale"}
+_SCALA_CLS = ["#fde0c5", "#f6a67a", "#e0603f", "#b72a2a", "#8c1c2c"]
+_ROSSO = "#8c1c2c"
+_M_LAT = 111320.0
 
 
-def _lista_classifica(cls: pd.DataFrame, classifica: str, top: int, categorie: list) -> pd.DataFrame:
-    col_rango = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])[0]
-    d = cls[cls[col_rango].le(int(top or 100))].sort_values(col_rango)
-    if categorie is not None:
-        d = d[d["spf_categoria"].isin(categorie)]
-    return d
+def _coords(g) -> list[tuple[float, float]]:
+    """Lista di (lon, lat) dalla colonna geometria (array annidati da parquet)."""
+    if g is None:
+        return []
+    return [(float(p[0]), float(p[1])) for p in (g.tolist() if hasattr(g, "tolist") else g)]
 
 
-def _registra_callbacks_classifiche(app: Any, tutte: dict[str, pd.DataFrame]) -> None:
-    segmenti = tutte.pop("__segmenti__", {}) or {}
-    combinate = tutte.pop("__combinate__", {}) or {}
+def _contorno_incrocio(pts: list[tuple[float, float]], raggio_m: float = 25.0) -> list[tuple[float, float]]:
+    """Poligono dell'incrocio: inviluppo convesso dei nodi allargato di raggio_m."""
+    from shapely.geometry import MultiPoint
+    lon0, lat0 = pts[0]
+    kx = _M_LAT * np.cos(np.radians(lat0))
+    mp = MultiPoint([((x - lon0) * kx, (y - lat0) * _M_LAT) for x, y in pts])
+    poli = mp.convex_hull.buffer(raggio_m, quad_segs=8)
+    return [(lon0 + x / kx, lat0 + y / _M_LAT) for x, y in poli.exterior.coords]
 
-    def _comb(periodo):
-        if not combinate:
-            return None
-        return combinate.get(periodo) if periodo in combinate else next(iter(combinate.values()))
 
-    def _cls(periodo):
-        return tutte.get(periodo) if periodo in tutte else next(iter(tutte.values()))
+def _fmt(x, cifre=1):
+    return None if pd.isna(x) else round(float(x), cifre)
 
-    def _seg(periodo):
-        if not segmenti:
-            return None
-        return segmenti.get(periodo) if periodo in segmenti else next(iter(segmenti.values()))
 
-    from dashboard.layouts import CLASSIFICHE_COMB_DASH, CLASSIFICHE_DASH, CLASSIFICHE_SEG_DASH
+def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame, pd.DataFrame]]) -> None:
+    from dash import ctx
+
+    def _dati(periodo):
+        return dati.get(periodo) or next(iter(dati.values()))
+
+    def _lista(periodo, vista, criterio, top):
+        siti, _ = _dati(periodo)
+        col = f"rango_{vista or 'I'}_{criterio or 'eccesso'}"
+        if col not in siti:
+            return siti.iloc[0:0], col
+        return siti[siti[col].le(int(top or 100))].sort_values(col), col
 
     @app.callback(
-        Output("cls-classifica", "options"),
-        Output("cls-classifica", "value"),
-        Output("cls-categoria", "style"),
+        Output("cls-dt", "data"),
+        Output("cls-dt", "columns"),
+        Output("cls-dt", "tooltip_data"),
+        Output("cls-dt", "active_cell"),
+        Output("cls-dt", "page_current"),
+        Output("cls-riepilogo", "children"),
+        Output("cls-titolo-lista", "children"),
         Input("cls-tipo", "value"),
+        Input("cls-classifica", "value"),
+        Input("cls-periodo", "value"),
+        Input("cls-top", "value"),
     )
-    def opzioni_classifica(tipo):
-        if tipo == "segmenti":
-            return CLASSIFICHE_SEG_DASH, "eccesso_EPDO", {"display": "none"}
-        if tipo == "combinate":
-            return CLASSIFICHE_COMB_DASH, "eccesso_vulnerabile", {"display": "none"}
-        return CLASSIFICHE_DASH, "eccesso_EPDO", {}
+    def aggiorna_lista(vista, criterio, periodo, top):
+        d, col = _lista(periodo, vista, criterio, top)
+        badge = '<span class="badge">da controllare</span>'
+        righe = []
+        for _, r in d.iterrows():
+            nome = str(r["sito"]).replace("<", "&lt;")
+            righe.append({
+                "id": r["id"], "pos": int(r[col]),
+                "sito": nome + (badge if r.get("verifica") == "da controllare" else ""),
+                "tipo": "Incrocio" if r["tipo"] == "intersezione" else f"Tratto {r['lunghezza_m']:.0f} m",
+                "n_incidenti": int(r["n_incidenti"]), "n_pedoni": int(r["n_pedoni"]),
+                "EPDO": _fmt(r["EPDO"], 0), "EPDO_pedoni": _fmt(r["EPDO_pedoni"], 0),
+                "atteso": _fmt(r["atteso"]), "eccesso_EPDO": _fmt(r["eccesso_EPDO"]),
+                "eccesso_EPDO_vulnerabile": _fmt(r["eccesso_EPDO_vulnerabile"]),
+                "andamento": r.get("andamento") or "", "intervento": r.get("intervento") or "",
+            })
+        colonne = [("pos", "Pos."), ("sito", "Sito"), ("tipo", "Tipo"), ("n_incidenti", "Inc."),
+                   ("n_pedoni", "Pedoni"), ("EPDO", "EPDO"), ("EPDO_pedoni", "EPDO ped."),
+                   ("atteso", "Atteso (EPDO)"), ("eccesso_EPDO", "Ecc. EPDO"),
+                   ("eccesso_EPDO_vulnerabile", "Ecc. vuln."), ("andamento", "Andamento dal 2023"),
+                   ("intervento", "Intervento")]
+        if vista != "IS":
+            colonne = [c for c in colonne if c[0] != "tipo"]
+        cols = [{"name": n, "id": c, **({"presentation": "markdown"} if c == "sito" else {})}
+                for c, n in colonne]
+        tooltip = [({"sito": {"value": "Da controllare: " + str(r["motivi"]), "type": "text"}}
+                    if r.get("verifica") == "da controllare" and r.get("motivi") else {})
+                   for _, r in d.iterrows()]
+        etichetta = next((o["label"].strip() for o in CRITERI_DASH
+                          if o["value"] == criterio), "")
+        titolo = f"Primi {len(d)} siti - {etichetta}"
+        if d.empty:
+            return [], cols, [], None, 0, "Nessun sito.", titolo
+        n_contr = int((d["verifica"] == "da controllare").sum())
+        riep = [
+            html.Div(str(d["periodo"].iloc[0])),
+            html.Div(", ".join(f"{v} {'incroci' if k == 'intersezione' else 'tratti'}"
+                               for k, v in d["tipo"].value_counts().items())),
+            html.Div(f"{int(d['n_incidenti'].sum()):,} incidenti, {int(d['n_pedoni'].sum()):,} con pedoni"
+                     .replace(",", ".")),
+            html.Div([html.Span("da controllare: ", style={"color": _ROSSO}), str(n_contr)]),
+            html.Div(f"con intervento: {int((d['intervento'].fillna('') != '').sum())}"),
+        ]
+        return righe, cols, tooltip, None, 0, riep, titolo
+
+    @app.callback(
+        Output("cls-sel", "data"),
+        Input("cls-dt", "active_cell"),
+        Input("cls-mappa", "clickData"),
+        Input("cls-reset", "n_clicks"),
+        Input("cls-tipo", "value"),
+        Input("cls-classifica", "value"),
+        Input("cls-periodo", "value"),
+        Input("cls-top", "value"),
+        State("cls-sel", "data"),
+        prevent_initial_call=True,
+    )
+    def seleziona(cella, click, _reset, *args):
+        sel = args[-1]
+        t = ctx.triggered_id
+        if t == "cls-dt":
+            if not cella or cella.get("row_id") is None:
+                raise PreventUpdate
+            return cella["row_id"]
+        if t == "cls-mappa":
+            try:
+                cd = click["points"][0].get("customdata")
+            except (TypeError, KeyError, IndexError):
+                raise PreventUpdate
+            if not cd or not isinstance(cd, str) or cd == sel:
+                raise PreventUpdate
+            return cd
+        if t in ("cls-tipo", "cls-classifica", "cls-periodo", "cls-top") and sel is None:
+            raise PreventUpdate
+        return None
+
+    @app.callback(
+        Output("cls-dt", "style_data_conditional"),
+        Input("cls-sel", "data"),
+    )
+    def evidenzia(sel):
+        if not sel:
+            return []
+        return [{"if": {"filter_query": f'{{id}} = "{sel}"'}, "backgroundColor": "#f6e3e6"}]
 
     @app.callback(
         Output("cls-mappa", "figure"),
-        Output("cls-tabella", "children"),
-        Output("cls-riepilogo", "children"),
-        Input("cls-classifica", "value"),
-        Input("cls-top", "value"),
-        Input("cls-categoria", "value"),
-        Input("cls-periodo", "value"),
         Input("cls-tipo", "value"),
+        Input("cls-classifica", "value"),
+        Input("cls-periodo", "value"),
+        Input("cls-top", "value"),
+        Input("cls-sel", "data"),
+        Input("cls-mostra", "value"),
     )
-    def aggiorna_classifica(classifica, top, categorie, periodo, tipo):
+    def aggiorna_mappa_cls(vista, criterio, periodo, top, sel, mostra):
         try:
-            if tipo == "segmenti":
-                return _vista_segmenti(_seg(periodo), classifica, top)
-            if tipo == "combinate":
-                return _vista_combinata(_comb(periodo), classifica, top)
-            cls = _cls(periodo)
-            col_rango, metrica, etichetta = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])
-            d = _lista_classifica(cls, classifica, top, categorie)
+            d, col = _lista(periodo, vista, criterio, top)
             if d.empty:
-                return _figura_vuota("Nessun sito"), _msg_placeholder("Nessun sito."), ""
-            v = d[metrica].astype(float)
-            dimensione = 6 + 22 * np.sqrt(d["n_incidenti"].clip(lower=0) / max(cls["n_incidenti"].max(), 1))
-            hover = [
-                f"<b>{int(r[col_rango])}. {r['toponimo']}</b><br>{_CAT_NOMI.get(r['spf_categoria'], r['spf_categoria'])}"
-                f"<br>Incidenti {int(r['n_incidenti'])} (pedoni {int(r['n_pedoni'])})"
-                f"<br>EPDO {r['EPDO_i']:.0f} | EPDO pedoni {r['EPDO_pedoni']:.0f}"
-                f"<br>Ecc. EPDO {r['excess_EPDO_i']:.1f} | Ecc. vulnerabile {r['excess_EPDO_vulnerabile']:.1f}"
-                + (f"<br><span style='color:#8c1c2c'>Da controllare</span>" if r.get("verifica") == "da controllare" else "")
-                for _, r in d.iterrows()]
-            fig = go.Figure(_ScatterMap(
-                lat=d["lat"], lon=d["lon"], mode="markers",
-                marker=dict(size=dimensione, color=v, colorscale="YlOrRd", cmin=float(min(v.min(), 0)),
-                            cmax=float(v.max()), opacity=0.9,
-                            colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
-                                          tickfont=dict(color=_TESTO))),
-                text=hover, hoverinfo="text", customdata=d["id_int"]))
+                return _figura_vuota("Nessun sito")
+            metrica, etichetta = _CRITERI.get(criterio, _CRITERI["eccesso"])
+            v = d[metrica].astype(float).fillna(0)
+            vmin, vmax = float(v.min()), float(v.max())
+
+            def colore(x):
+                t = (float(x) - vmin) / ((vmax - vmin) or 1)
+                return _SCALA_CLS[min(int(t * len(_SCALA_CLS)), len(_SCALA_CLS) - 1)]
+
+            def testo(r):
+                return (f"<b>{int(r[col])}. {r['sito']}</b><br>"
+                        + ("Incrocio" if r["tipo"] == "intersezione" else f"Tratto di strada, {r['lunghezza_m']:.0f} m")
+                        + f"<br>{int(r['n_incidenti'])} incidenti ({int(r['n_pedoni'])} con pedoni)"
+                        + f"<br>EPDO {r['EPDO']:.0f} | EPDO pedoni {r['EPDO_pedoni']:.0f}"
+                        + (f"<br>Ecc. EPDO {r['eccesso_EPDO']:.1f} | Ecc. vuln. {r['eccesso_EPDO_vulnerabile']:.1f}"
+                           if pd.notna(r["eccesso_EPDO"]) else "")
+                        + ("<br><span style='color:#8c1c2c'><b>Da controllare</b></span>"
+                           if r.get("verifica") == "da controllare" else ""))
+
+            fig = go.Figure()
+            # Tratti di strada: linee colorate per la metrica.
+            for _, r in d[d["tipo"] == "tratto di strada"].iloc[::-1].iterrows():
+                xy = _coords(r["geometria"])
+                if not xy:
+                    continue
+                fig.add_trace(_ScatterMap(lon=[p[0] for p in xy], lat=[p[1] for p in xy], mode="lines",
+                                          line=dict(width=6, color=colore(r[metrica])),
+                                          text=[testo(r)] * len(xy), hoverinfo="text",
+                                          customdata=[r["id"]] * len(xy), showlegend=False))
+            # Incroci: punti.
+            i = d[d["tipo"] == "intersezione"]
+            if len(i):
+                fig.add_trace(_ScatterMap(lat=i["lat"], lon=i["lon"], mode="markers",
+                                          marker=dict(size=12, color=[colore(x) for x in i[metrica].fillna(0)]),
+                                          text=[testo(r) for _, r in i.iterrows()], hoverinfo="text",
+                                          customdata=i["id"], showlegend=False))
+            # Barra dei colori (traccia invisibile).
+            fig.add_trace(_ScatterMap(lat=d["lat"], lon=d["lon"], mode="markers",
+                                      marker=dict(size=1, opacity=0, color=v,
+                                                  colorscale=[[k / 4, c] for k, c in enumerate(_SCALA_CLS)],
+                                                  cmin=vmin, cmax=vmax,
+                                                  colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
+                                                                tickfont=dict(color=_TESTO), thickness=12)),
+                                      hoverinfo="skip", showlegend=False))
+            centro = dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean()))
+            zoom = 10
+            r_sel = d[d["id"] == sel]
+            if sel and len(r_sel):
+                r = r_sel.iloc[0]
+                xy = _coords(r["geometria"]) or [(float(r["lon"]), float(r["lat"]))]
+                if r["tipo"] == "intersezione":
+                    poli = _contorno_incrocio(xy)
+                    fig.add_trace(_ScatterMap(lon=[p[0] for p in poli], lat=[p[1] for p in poli], mode="lines",
+                                              fill="toself", fillcolor="rgba(140,28,44,0.15)",
+                                              line=dict(width=2, color=_ROSSO), hoverinfo="skip",
+                                              showlegend=False))
+                else:
+                    fig.add_trace(_ScatterMap(lon=[p[0] for p in xy], lat=[p[1] for p in xy], mode="lines",
+                                              line=dict(width=12, color="rgba(140,28,44,0.35)"),
+                                              hoverinfo="skip", showlegend=False))
+                _, inc = _dati(periodo)
+                ii = inc[inc["id"] == sel] if "id" in inc else inc.iloc[0:0]
+                mostra = mostra or []
+
+                def hov(q, pos):
+                    vie = " / ".join(x for x in [q.get("via1"), q.get("via2")] if isinstance(x, str) and x)
+                    civ = f" {int(q['civico'])}" if pd.notna(q.get("civico")) else ""
+                    return (f"{pd.Timestamp(q['data']).date()}<br>{vie}{civ}<br>{q['gravita']}"
+                            + (", con pedoni" if q.get("coinvolge_pedoni") else "")
+                            + f"<br>{pos}"
+                            + ("" if q.get("coord_affidabili") is not False and pos.startswith("posizione del civico")
+                               else ("<br>coordinate affidabili" if q.get("coord_affidabili")
+                                     else "<br>coordinate non affidabili")))
+
+                if "reg" in mostra and len(ii):
+                    q = ii[ii["lat"].notna()]
+                    fig.add_trace(_ScatterMap(lat=q["lat"], lon=q["lon"], mode="markers",
+                                              marker=dict(size=7, color="#6b7280", opacity=0.8),
+                                              text=[hov(x, "posizione registrata") for _, x in q.iterrows()],
+                                              hoverinfo="text", showlegend=False))
+                if "civ" in mostra and "lat_civico" in ii:
+                    q = ii[ii["lat_civico"].notna()]
+                    if len(q):
+                        fig.add_trace(_ScatterMap(lat=q["lat_civico"], lon=q["lon_civico"], mode="markers",
+                                                  marker=dict(size=6, color="#1f2937", opacity=0.7),
+                                                  text=[hov(x, "posizione del civico geocodificato")
+                                                        for _, x in q.iterrows()],
+                                                  hoverinfo="text", showlegend=False))
+                lons = [p[0] for p in xy]
+                lats = [p[1] for p in xy]
+                centro = dict(lat=(min(lats) + max(lats)) / 2, lon=(min(lons) + max(lons)) / 2)
+                estensione = max(max(lats) - min(lats), (max(lons) - min(lons)) * 0.75, 0.0008)
+                zoom = float(np.clip(np.log2(0.6 / estensione) + 8.3, 14, 18))
             fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
-                              **{_MAP_KEY: dict(style="carto-positron",
-                                                center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
-                                                zoom=10)})
-            tab = d.assign(categoria=d["spf_categoria"].map(_CAT_NOMI))
-            colonne = [(col_rango, "Pos."), ("toponimo", "Sito"), ("categoria", "Categoria"),
-                       ("n_incidenti", "Inc."), ("n_pedoni", "Pedoni"), ("EPDO_i", "EPDO"),
-                       ("EPDO_pedoni", "EPDO ped."), ("excess_EPDO_i", "Ecc. EPDO"),
-                       ("excess_EPDO_vulnerabile", "Ecc. vuln."), ("andamento", "Andamento dal 2023"),
-                       ("verifica", "Verifica"), ("intervento", "Intervento")]
-            colonne = [(c, n) for c, n in colonne if c in tab.columns]
-            tab = tab[[c for c, _ in colonne]].round(1)
-            tabella = dash_table.DataTable(
-                data=tab.to_dict("records"),
-                columns=[{"name": n, "id": c} for c, n in colonne],
-                page_size=25, sort_action="native", filter_action="native",
-                style_header={"backgroundColor": "#e5e7eb", "color": _TESTO, "fontWeight": "600",
-                              "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
-                style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
-                            "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px",
-                            "whiteSpace": "normal", "height": "auto", "maxWidth": "260px"},
-                style_cell_conditional=[
-                    {"if": {"column_id": c}, "textAlign": "left"}
-                    for c in ["toponimo", "categoria", "andamento", "verifica", "intervento"]
-                ] + [{"if": {"column_id": "toponimo"}, "minWidth": "220px", "fontFamily": "Inter, sans-serif",
-                      "fontSize": "12px"}],
-                style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"',
-                                                "column_id": "verifica"}, "color": "#8c1c2c"}],
-            )
-            n = len(d)
-            riep = [
-                html.Div(f"Periodo: {d['periodo'].iloc[0] if 'periodo' in d else ''}"),
-                html.Div(f"{n} siti: {int(d['n_incidenti'].sum()):,} incidenti, "
-                         f"{int(d['n_pedoni'].sum())} con pedoni".replace(",", ".")),
-                html.Div(f"Categorie: " + ", ".join(f"{_CAT_NOMI.get(k, k)} {v}"
-                                                   for k, v in d["spf_categoria"].value_counts().items())),
-                html.Div(f"Da controllare: {int((d['verifica'] == 'da controllare').sum())}"
-                         f" | con intervento: {int((d['intervento'].fillna('') != '').sum())}"),
-            ]
-            return fig, tabella, riep
+                              uirevision=f"{sel}-{vista}-{criterio}-{periodo}-{top}",
+                              **{_MAP_KEY: dict(style="carto-positron", center=centro, zoom=zoom)})
+            return fig
         except Exception:
-            log.error("Errore classifiche:\n%s", traceback.format_exc())
-            return _figura_vuota("Errore"), _msg_placeholder("Errore nel calcolo."), ""
+            log.error("Errore mappa classifiche:\n%s", traceback.format_exc())
+            return _figura_vuota("Errore")
 
     @app.callback(
         Output("cls-download", "data"),
         Input("cls-scarica", "n_clicks"),
-        State("cls-classifica", "value"),
-        State("cls-top", "value"),
-        State("cls-categoria", "value"),
-        State("cls-periodo", "value"),
         State("cls-tipo", "value"),
+        State("cls-classifica", "value"),
+        State("cls-periodo", "value"),
+        State("cls-top", "value"),
         prevent_initial_call=True,
     )
-    def scarica_classifica(_, classifica, top, categorie, periodo, tipo):
-        if tipo == "combinate":
-            c = _comb(periodo)
-            col = f"rango_{classifica}"
-            d = c[c[col].le(int(top or 100))].sort_values(col)
-            d = d[[col] + [x for x in d.columns if not x.startswith("rango_") and x != "coords"]]
-            return dict(content=d.to_csv(index=False, sep=";", decimal=","),
-                        filename=f"top{int(top or 100)}_combinata_{classifica}_{str(periodo).split(' ')[0]}.csv")
-        if tipo == "segmenti":
-            d = _lista_segmenti(_seg(periodo), classifica, top)
-            col = f"rango_{classifica}"
-            d = d[[col] + [c for c in d.columns if c != col and not c.startswith("rango_") and c != "coords"]]
-            return dict(content=d.to_csv(index=False, sep=";", decimal=","),
-                        filename=f"top{int(top or 100)}_tratti_{classifica}_{str(periodo).split(' ')[0]}.csv")
-        d = _lista_classifica(_cls(periodo), classifica, top, categorie)
-        col_rango = _CLASSIFICHE.get(classifica, _CLASSIFICHE["eccesso_EPDO"])[0]
-        d = d[[col_rango] + [c for c in d.columns if c != col_rango and not c.startswith("rango_")]]
+    def scarica_classifica(_, vista, criterio, periodo, top):
+        d, col = _lista(periodo, vista, criterio, top)
+        d = d[[col] + [c for c in d.columns if not c.startswith("rango_") and c not in ("geometria", "id_nodi")]]
+        d = d.rename(columns={col: "posizione"})
         return dict(content=d.to_csv(index=False, sep=";", decimal=","),
-                    filename=f"top{int(top or 100)}_{classifica}_{str(periodo).split(' ')[0]}.csv")
-
-
-_SEG_METRICA = {"eccesso_EPDO": ("excess_EPDO_i", "Eccesso EPDO"),
-                "eccesso_vulnerabile": ("excess_EPDO_vulnerabile", "Eccesso EPDO vulnerabile"),
-                "incidenti": ("n_incidenti", "Incidenti"), "EPDO": ("EPDO", "EPDO"),
-                "vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile"),
-                "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "densita": ("incidenti_per_100m", "Incidenti / 100 m")}
-
-
-def _lista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int) -> pd.DataFrame:
-    if seg is None:
-        return pd.DataFrame()
-    col = f"rango_{classifica}" if f"rango_{classifica}" in seg else "rango_incidenti"
-    return seg[seg[col].le(int(top or 100))].sort_values(col)
-
-
-def _vista_segmenti(seg: pd.DataFrame | None, classifica: str, top: int):
-    """Mappa, tabella e riepilogo degli ambiti lungo le strade (t01)."""
-    if seg is None:
-        return (_figura_vuota("Ambiti stradali non trovati: eseguire t00 e t01"),
-                _msg_placeholder("Ambiti stradali non trovati: eseguire t00_incidenti_segmenti e "
-                                 "t01_cluster_segmenti."), "")
-    classifica = classifica if classifica in _SEG_METRICA else "incidenti"
-    d = _lista_segmenti(seg, classifica, top)
-    if d.empty:
-        return _figura_vuota("Nessun ambito"), _msg_placeholder("Nessun ambito."), ""
-    metrica, etichetta = _SEG_METRICA[classifica]
-    col = f"rango_{classifica}"
-    v = d[metrica].astype(float)
-    vmin, vmax = float(v.min()), float(v.max()) or 1.0
-    scala = ["#fde0c5", "#f6a67a", "#e0603f", "#b72a2a", "#8c1c2c"]
-    fig = go.Figure()
-    for _, r in d.iloc[::-1].iterrows():
-        t = (float(r[metrica]) - vmin) / ((vmax - vmin) or 1)
-        colore = scala[min(int(t * len(scala)), len(scala) - 1)]
-        xy = np.asarray(r["coords"].tolist() if hasattr(r["coords"], "tolist") else r["coords"], dtype=object)
-        lon = [float(c[0]) for c in xy]
-        lat = [float(c[1]) for c in xy]
-        testo = (f"<b>{int(r[col])}. {r['via']}</b> (civici {r['civici']})<br>{r['lunghezza_m']:.0f} m, "
-                 f"{int(r['n_incidenti'])} incidenti ({int(r['n_pedoni'])} con pedoni)<br>EPDO {int(r['EPDO'])}"
-                 f" | EPDO pedoni {int(r['EPDO_pedoni'])}")
-        fig.add_trace(_ScatterMap(lat=lat, lon=lon, mode="lines", line=dict(width=6, color=colore),
-                                  text=[testo] * len(lat), hoverinfo="text", showlegend=False))
-    fig.add_trace(_ScatterMap(lat=d["lat"], lon=d["lon"], mode="markers",
-                              marker=dict(size=6, color=v, colorscale=[[i / 4, c] for i, c in enumerate(scala)],
-                                          cmin=vmin, cmax=vmax,
-                                          colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
-                                                        tickfont=dict(color=_TESTO))),
-                              hoverinfo="skip", showlegend=False))
-    fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
-                      **{_MAP_KEY: dict(style="carto-positron",
-                                        center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
-                                        zoom=10)})
-    colonne = [(col, "Pos."), ("via", "Via"), ("civici", "Civici"), ("lunghezza_m", "Lungh. m"),
-               ("n_incidenti", "Inc."), ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"),
-               ("EPDO_pedoni", "EPDO ped."), ("EPDO_vulnerabile", "EPDO vuln."), ("E_i", "Attesi"),
-               ("excess_EPDO_i", "Ecc. EPDO"), ("excess_EPDO_vulnerabile", "Ecc. vuln."),
-               ("incidenti_per_100m", "Inc./100 m"), ("verifica", "Verifica")]
-    colonne = [(c, n) for c, n in colonne if c in d.columns]
-    tab = d[[c for c, _ in colonne]].round(1)
-    tabella = dash_table.DataTable(
-        data=tab.to_dict("records"), columns=[{"name": n, "id": c} for c, n in colonne],
-        page_size=25, sort_action="native", filter_action="native",
-        style_header={"backgroundColor": "#e5e7eb", "color": _TESTO, "fontWeight": "600",
-                      "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
-        style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
-                    "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px", "whiteSpace": "normal",
-                    "height": "auto"},
-        style_cell_conditional=[{"if": {"column_id": c}, "textAlign": "left"} for c in ["via", "civici"]],
-        style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"', "column_id": "verifica"},
-                                 "color": "#8c1c2c"}],
-    )
-    riep = [
-        html.Div(f"Periodo: {d['periodo'].iloc[0] if 'periodo' in d else ''}"),
-        html.Div(f"{len(d)} tratti di strada: {int(d['n_incidenti'].sum()):,} incidenti, "
-                 f"{int(d['n_pedoni'].sum())} con pedoni, {d['lunghezza_m'].sum() / 1000:.1f} km".replace(",", ".")),
-        html.Div("Solo incidenti con civico geocodificato sugli indirizzi OSM; palo, chilometrica, "
-                 "descrizioni e civici non trovati sono trattati a parte (reports/"
-                 "segmenti_qualita_localizzazione.xlsx)."),
-    ]
-    return fig, tabella, riep
-
-
-_COMB_METRICA = {"eccesso_vulnerabile": ("eccesso_EPDO_vulnerabile", "Eccesso EPDO vulnerabile"),
-                 "eccesso_EPDO": ("eccesso_EPDO", "Eccesso EPDO"),
-                 "vulnerabile": ("EPDO_vulnerabile", "EPDO vulnerabile (pedoni x5)"),
-                 "pedoni_EPDO": ("EPDO_pedoni", "EPDO pedoni"), "EPDO": ("EPDO", "EPDO")}
-
-
-def _vista_combinata(c: pd.DataFrame | None, classifica: str, top: int):
-    """Intersezioni (punti) e tratti di strada (linee) in un'unica classifica
-    su grandezze osservate (c01)."""
-    if c is None:
-        return (_figura_vuota("Classifiche combinate non trovate"),
-                _msg_placeholder("Eseguire c01_classifiche_combinate."), "")
-    classifica = classifica if classifica in _COMB_METRICA else "eccesso_vulnerabile"
-    metrica, etichetta = _COMB_METRICA[classifica]
-    col = f"rango_{classifica}"
-    d = c[c[col].le(int(top or 100))].sort_values(col)
-    if d.empty:
-        return _figura_vuota("Nessun sito"), _msg_placeholder("Nessun sito."), ""
-    v = d[metrica].astype(float)
-    vmin, vmax = float(v.min()), float(v.max()) or 1.0
-    scala = ["#fde0c5", "#f6a67a", "#e0603f", "#b72a2a", "#8c1c2c"]
-
-    def colore(x):
-        t = (float(x) - vmin) / ((vmax - vmin) or 1)
-        return scala[min(int(t * len(scala)), len(scala) - 1)]
-
-    fig = go.Figure()
-    for _, r in d[d["tipo"] == "tratto di strada"].iloc[::-1].iterrows():
-        xy = r["coords"].tolist() if hasattr(r["coords"], "tolist") else r["coords"]
-        testo = (f"<b>{int(r[col])}. {r['sito']}</b><br>Tratto di strada, {r['lunghezza_m']:.0f} m<br>"
-                 f"{int(r['n_incidenti'])} incidenti ({int(r['n_pedoni'])} con pedoni)<br>{etichetta}: {r[metrica]:.0f}")
-        fig.add_trace(_ScatterMap(lat=[float(p[1]) for p in xy], lon=[float(p[0]) for p in xy], mode="lines",
-                                  line=dict(width=6, color=colore(r[metrica])), text=[testo] * len(xy),
-                                  hoverinfo="text", showlegend=False))
-    i = d[d["tipo"] == "intersezione"]
-    if len(i):
-        fig.add_trace(_ScatterMap(
-            lat=i["lat"], lon=i["lon"], mode="markers",
-            marker=dict(size=13, color=[colore(x) for x in i[metrica]]),
-            text=[f"<b>{int(r[col])}. {r['sito']}</b><br>{r['categoria']}<br>{int(r['n_incidenti'])} incidenti "
-                  f"({int(r['n_pedoni'])} con pedoni)<br>{etichetta}: {r[metrica]:.0f}"
-                  + (f"<br>Eccesso EPDO vulnerabile: {r['eccesso_EPDO_vulnerabile']:.0f}"
-                     if pd.notna(r['eccesso_EPDO_vulnerabile']) else "") for _, r in i.iterrows()],
-            hoverinfo="text", showlegend=False))
-    fig.add_trace(_ScatterMap(lat=d["lat"], lon=d["lon"], mode="markers",
-                              marker=dict(size=1, color=v, colorscale=[[k / 4, x] for k, x in enumerate(scala)],
-                                          cmin=vmin, cmax=vmax,
-                                          colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
-                                                        tickfont=dict(color=_TESTO))),
-                              hoverinfo="skip", showlegend=False))
-    fig.update_layout(**{**_LAYOUT_BASE, "margin": dict(l=0, r=0, t=0, b=0)},
-                      **{_MAP_KEY: dict(style="carto-positron",
-                                        center=dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean())),
-                                        zoom=10)})
-    colonne = [(col, "Pos."), ("sito", "Sito"), ("categoria", "Tipo"), ("n_incidenti", "Inc."),
-               ("n_pedoni", "Pedoni"), ("n_mortali", "Mortali"), ("EPDO", "EPDO"), ("EPDO_pedoni", "EPDO ped."),
-               ("EPDO_vulnerabile", "EPDO vuln."), ("atteso", "Attesi"), ("eccesso_EPDO", "Ecc. EPDO"),
-               ("eccesso_EPDO_vulnerabile", "Ecc. vuln."),
-               ("lunghezza_m", "Lungh. m"), ("verifica", "Verifica")]
-    tab = d[[x for x, _ in colonne]].round(1)
-    tabella = dash_table.DataTable(
-        data=tab.to_dict("records"), columns=[{"name": n, "id": x} for x, n in colonne],
-        page_size=25, sort_action="native", filter_action="native",
-        style_header={"backgroundColor": "#e5e7eb", "color": _TESTO, "fontWeight": "600",
-                      "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
-        style_cell={"backgroundColor": _SFONDO, "color": _TESTO, "fontSize": "11px",
-                    "border": f"1px solid {_GRIGLIA}", "padding": "4px 6px", "whiteSpace": "normal",
-                    "height": "auto"},
-        style_cell_conditional=[{"if": {"column_id": x}, "textAlign": "left"} for x in ["sito", "categoria"]]
-        + [{"if": {"column_id": "sito"}, "minWidth": "220px"}],
-        style_data_conditional=[{"if": {"filter_query": '{verifica} = "da controllare"', "column_id": "verifica"},
-                                 "color": "#8c1c2c"}],
-    )
-    riep = [
-        html.Div(f"Periodo: {d['periodo'].dropna().iloc[0] if d['periodo'].notna().any() else ''}"),
-        html.Div(f"{len(d)} siti: " + ", ".join(f"{k} {v}" for k, v in d["tipo"].value_counts().items())),
-        html.Div("Atteso: SPF delle intersezioni e SPF dei segmenti stradali (rete TomTom). Un tratto puo' "
-                 "essere lungo fino a 300 m, un incrocio e' un punto: nelle classifiche su valori osservati i "
-                 "tratti raccolgono piu' incidenti per costruzione; l'eccesso tiene conto della lunghezza."),
-    ]
-    return fig, tabella, riep
+                    filename=f"top{int(top or 100)}_{'intersezioni' if vista == 'I' else 'intersezioni_tratti'}"
+                             f"_{criterio}_{str(periodo).split(' ')[0]}.csv")

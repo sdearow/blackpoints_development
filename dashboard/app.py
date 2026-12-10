@@ -222,33 +222,21 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
     if solo_int:
         df = _carica_intersezioni(
             _RADICE / config["intersezioni"]["paths"]["priorita"])
-        # Una tabella di classifiche per periodo di analisi (i05):
-        # classifiche_intersezioni.parquet (completo) e
-        # classifiche_intersezioni_<periodo>.parquet.
+        # Classifiche dei siti (c01) e incidenti dei siti, per periodo:
+        # classifiche_siti.parquet (completo) e classifiche_siti_<periodo>.parquet.
         classifiche = {}
-        for p_cls in sorted((_RADICE / "data" / "processed").glob("classifiche_intersezioni*.parquet")):
+        proc = _RADICE / "data" / "processed"
+        for p_cls in sorted(proc.glob("classifiche_siti*.parquet")):
             d = pd.read_parquet(p_cls)
-            nome = str(d["periodo"].iloc[0]) if "periodo" in d and len(d) else p_cls.stem
-            classifiche[nome] = d
-            log.info("Classifiche %s: %d siti", nome, len(d))
+            if not len(d):
+                continue
+            p_inc = proc / p_cls.name.replace("classifiche_siti", "incidenti_siti")
+            inc = pd.read_parquet(p_inc) if p_inc.exists() else pd.DataFrame(columns=["id"])
+            nome = str(d["periodo"].iloc[0])
+            classifiche[nome] = (d, inc)
+            log.info("Classifiche %s: %d siti, %d incidenti", nome, len(d), len(inc))
         classifiche = dict(sorted(classifiche.items(), key=lambda kv: not kv[0].startswith("completo"))) or None
         layouts.PERIODI = list(classifiche) if classifiche else []
-        # Ambiti lungo le strade (t01), per periodo.
-        seg = {}
-        for p_seg in sorted((_RADICE / "data" / "processed").glob("classifiche_segmenti*.parquet")):
-            d = pd.read_parquet(p_seg)
-            if len(d):
-                seg[str(d["periodo"].iloc[0])] = d
-                log.info("Ambiti stradali %s: %d", d["periodo"].iloc[0], len(d))
-        comb = {}
-        for p_c in sorted((_RADICE / "data" / "processed").glob("classifiche_combinate*.parquet")):
-            d = pd.read_parquet(p_c)
-            if len(d):
-                comb[str(d["periodo"].dropna().iloc[0])] = d
-                log.info("Classifiche combinate %s: %d", d["periodo"].dropna().iloc[0], len(d))
-        if classifiche is not None:
-            classifiche["__segmenti__"] = seg
-            classifiche["__combinate__"] = comb
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

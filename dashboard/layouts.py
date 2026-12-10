@@ -649,119 +649,101 @@ def tab_decisionale() -> html.Div:
 # Tab Classifiche — liste top X dei black spot (intersezioni)
 # =====================================================================
 
-CLASSIFICHE_SEG_DASH = [
-    {"label": " Eccesso EPDO (SPF dei segmenti)", "value": "eccesso_EPDO"},
-    {"label": " Utenti vulnerabili: eccesso EPDO con pedoni x5", "value": "eccesso_vulnerabile"},
+CRITERI_DASH = [
+    {"label": " Eccesso EPDO", "value": "eccesso"},
     {"label": " Numero di incidenti", "value": "incidenti"},
-    {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
-    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
-    {"label": " Utenti vulnerabili: EPDO con pedoni x5", "value": "vulnerabile"},
-    {"label": " Densita' (incidenti per 100 m)", "value": "densita"},
-]
-
-CLASSIFICHE_COMB_DASH = [
-    {"label": " Utenti vulnerabili: eccesso EPDO con pedoni x5", "value": "eccesso_vulnerabile"},
-    {"label": " Eccesso EPDO", "value": "eccesso_EPDO"},
-    {"label": " Utenti vulnerabili: EPDO osservato con pedoni x5", "value": "vulnerabile"},
-    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
-    {"label": " EPDO (incidenti pesati per gravita')", "value": "EPDO"},
-]
-
-CLASSIFICHE_DASH = [
-    {"label": " Eccesso EPDO (tra i 500 siti con piu' incidenti)", "value": "eccesso_EPDO"},
-    {"label": " Numero di incidenti", "value": "incidenti"},
-    {"label": " Pedoni: incidenti pesati per gravita'", "value": "pedoni_EPDO"},
-    {"label": " Eccesso EPDO con pedoni x5 (utenti vulnerabili)", "value": "eccesso_EPDO_vulnerabile"},
+    {"label": " Priorita' agli utenti vulnerabili (eccesso EPDO, pedoni pesati x5)", "value": "vulnerabili"},
+    {"label": " Solo utenti vulnerabili (incidenti con pedoni pesati per gravita')", "value": "pedoni"},
 ]
 
 
 def tab_classifiche() -> html.Div:
     stile_label = {"display": "block", "color": "#1f2937", "fontSize": "13px",
-                   "marginBottom": "4px"}
+                   "marginBottom": "6px"}
+    titolo = {**STILE_TITOLO_CARD, "marginTop": "16px"}
+    controlli = html.Div(
+        [
+            html.P("Siti", style=STILE_TITOLO_CARD),
+            dcc.RadioItems(id="cls-tipo",
+                           options=[{"label": " Intersezioni", "value": "I"},
+                                    {"label": " Intersezioni + tratti stradali", "value": "IS"}],
+                           value="I", labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
+            html.P("Classifica", style=titolo),
+            dcc.RadioItems(id="cls-classifica", options=CRITERI_DASH, value="eccesso",
+                           labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
+            html.P("Periodo dei dati", style=titolo),
+            dcc.Dropdown(id="cls-periodo", options=[{"label": p, "value": p} for p in PERIODI],
+                         value=PERIODI[0] if PERIODI else None, clearable=False),
+            html.P("Primi X siti", style=titolo),
+            dcc.Input(id="cls-top", type="number", min=1, max=500, step=1, value=100, debounce=True,
+                      style={"width": "100px", "fontSize": "15px", "padding": "6px",
+                             "backgroundColor": "#f9fafb", "color": "#1f2937",
+                             "border": "1px solid #d1d5db", "borderRadius": "6px"}),
+            html.P("Sito selezionato", style=titolo),
+            dcc.Checklist(id="cls-mostra",
+                          options=[{"label": " Incidenti (posizione registrata)", "value": "reg"},
+                                   {"label": " Incidenti sul civico geocodificato (tratti)", "value": "civ"}],
+                          value=["reg"], labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
+            html.Button("Torna alla vista d'insieme", id="cls-reset",
+                        style={"marginTop": "4px", "padding": "6px 10px", "backgroundColor": "#ffffff",
+                               "color": "#8c1c2c", "border": "1px solid #8c1c2c", "borderRadius": "6px",
+                               "fontWeight": "600", "cursor": "pointer", "fontSize": "12px"}),
+            html.P("Riepilogo", style=titolo),
+            html.Div(id="cls-riepilogo", style={"color": "#1f2937", "fontSize": "13px", "lineHeight": "1.5"}),
+            dcc.Store(id="cls-sel"),
+        ],
+        style={**STILE_CARD, "flex": "0 0 270px", "minWidth": "250px"},
+    )
+    tabella = dash_table.DataTable(
+        id="cls-dt", data=[], columns=[], page_size=20, sort_action="native", filter_action="native",
+        markdown_options={"html": True}, tooltip_delay=0, tooltip_duration=None,
+        style_table={"overflowX": "auto"},
+        style_header={"backgroundColor": "#e5e7eb", "color": "#1f2937", "fontWeight": "600",
+                      "fontSize": "11px", "border": "none", "whiteSpace": "normal"},
+        style_filter={"backgroundColor": "#f9fafb"},
+        style_cell={"backgroundColor": "#ffffff", "color": "#1f2937", "fontSize": "11px",
+                    "border": "1px solid #e5e7eb", "padding": "4px 6px", "whiteSpace": "normal",
+                    "height": "auto", "cursor": "pointer"},
+        style_cell_conditional=[
+            {"if": {"column_id": c}, "textAlign": "left"} for c in ["sito", "tipo", "andamento", "intervento"]
+        ] + [{"if": {"column_id": "sito"}, "minWidth": "260px", "maxWidth": "380px", "fontSize": "12px"},
+             {"if": {"column_id": "intervento"}, "maxWidth": "200px"}],
+        css=[{"selector": ".dash-cell-value p", "rule": "margin: 0;"},
+             {"selector": ".badge", "rule": "background:#8c1c2c;color:#fff;border-radius:4px;"
+                                            "padding:0 5px;margin-left:6px;font-size:10px;white-space:nowrap;"}],
+    )
     return html.Div(
         [
             html.Div(
                 [
-                    html.Div(
-                        [
-                            html.P("Siti", style=STILE_TITOLO_CARD),
-                            dcc.RadioItems(id="cls-tipo",
-                                           options=[{"label": " Intersezioni", "value": "intersezioni"},
-                                                    {"label": " Tratti di strada (ambiti lungo la via)",
-                                                     "value": "segmenti"},
-                                                    {"label": " Intersezioni + tratti di strada",
-                                                     "value": "combinate"}],
-                                           value="intersezioni", labelStyle=stile_label,
-                                           inputStyle={"marginRight": "6px"}),
-                            html.P("Classifica", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
-                            dcc.RadioItems(id="cls-classifica", options=CLASSIFICHE_DASH,
-                                           value="eccesso_EPDO", labelStyle=stile_label,
-                                           inputStyle={"marginRight": "6px"}),
-                        ],
-                        style={**STILE_CARD, "flex": "2", "minWidth": "300px"},
-                    ),
-                    html.Div(
-                        [
-                            html.P("Periodo dei dati", style=STILE_TITOLO_CARD),
-                            dcc.Dropdown(id="cls-periodo",
-                                         options=[{"label": p, "value": p} for p in PERIODI],
-                                         value=PERIODI[0] if PERIODI else None, clearable=False),
-                            html.P("Primi X siti", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
-                            dcc.Input(id="cls-top", type="number", min=1, max=500, step=1, value=100,
-                                      debounce=True,
-                                      style={"width": "100px", "fontSize": "15px", "padding": "6px",
-                                             "backgroundColor": "#e5e7eb", "color": "#1f2937",
-                                             "border": "1px solid #d1d5db", "borderRadius": "6px"}),
-                            html.P("Categoria", style={**STILE_TITOLO_CARD, "marginTop": "14px"}),
-                            dcc.Checklist(
-                                id="cls-categoria",
-                                options=[{"label": " Semaforizzate", "value": "semaforizzata"},
-                                         {"label": " Non sem., rete principale", "value": "non_sem_principale"},
-                                         {"label": " Non sem., locali", "value": "non_sem_locale"}],
-                                value=["semaforizzata", "non_sem_principale", "non_sem_locale"],
-                                labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
-                        ],
-                        style={**STILE_CARD, "flex": "1", "minWidth": "220px"},
-                    ),
-                    html.Div(
-                        [
-                            html.P("Riepilogo", style=STILE_TITOLO_CARD),
-                            html.Div(id="cls-riepilogo", style={"color": "#1f2937", "fontSize": "13px"}),
-                            html.Button("Scarica la lista (CSV)", id="cls-scarica",
-                                        style={"marginTop": "12px", "padding": "8px 12px",
-                                               "backgroundColor": "#8c1c2c", "color": "#ffffff",
-                                               "border": "none", "borderRadius": "6px",
-                                               "fontWeight": "600", "cursor": "pointer"}),
-                            dcc.Download(id="cls-download"),
-                        ],
-                        style={**STILE_CARD, "flex": "2", "minWidth": "260px"},
-                    ),
+                    controlli,
+                    html.Div([html.P(id="cls-titolo-lista", style=STILE_TITOLO_CARD), tabella],
+                             style={**STILE_CARD, "flex": "3", "minWidth": "420px"}),
+                    html.Div(dcc.Graph(id="cls-mappa", style={"height": "760px"}, config={"scrollZoom": True}),
+                             style={**STILE_CARD, "flex": "2", "minWidth": "340px"}),
                 ],
-                style={"display": "flex", "gap": "12px", "flexWrap": "wrap"},
+                style={"display": "flex", "gap": "12px", "flexWrap": "wrap", "alignItems": "flex-start"},
             ),
             html.Div(
                 [
-                    html.Div(
-                        dcc.Graph(id="cls-mappa", style={"height": "640px"},
-                                  config={"scrollZoom": True}),
-                        style={**STILE_CARD, "flex": "3", "minWidth": "360px"},
-                    ),
-                    html.Div(
-                        html.Div(id="cls-tabella"),
-                        style={**STILE_CARD, "flex": "2", "minWidth": "360px",
-                               "maxHeight": "672px", "overflowY": "auto"},
-                    ),
+                    html.P("Esporta", style=STILE_TITOLO_CARD),
+                    html.Button("Scarica la lista (CSV)", id="cls-scarica",
+                                style={"padding": "8px 12px", "backgroundColor": "#8c1c2c", "color": "#ffffff",
+                                       "border": "none", "borderRadius": "6px", "fontWeight": "600",
+                                       "cursor": "pointer"}),
+                    dcc.Download(id="cls-download"),
+                    html.P(
+                        "La classifica si stila tra i 500 siti con piu' incidenti (per ogni configurazione). "
+                        "Siti: incroci, con i nodi della stessa piazza o dello stesso incrocio spezzato uniti; "
+                        "tratti: incidenti vicini lungo la stessa via (al piu' 150 m), esclusi quelli gia' "
+                        "assegnati agli incroci. EPDO: mortale 12, ferito 3, solo danni 1. Eccesso: EPDO oltre "
+                        "l'atteso del modello (SPF) per siti simili. Utenti vulnerabili: incidenti con pedoni "
+                        "pesati 5 volte. Etichetta rossa 'da controllare': localizzazione o assegnazione degli "
+                        "incidenti da verificare (passare il mouse sul nome per i motivi). Clic su un nome: la "
+                        "mappa si sposta sul sito e mostra i suoi incidenti.",
+                        style={"color": "#6b7280", "fontSize": "12px", "marginTop": "10px"}),
                 ],
-                style={"display": "flex", "gap": "12px", "flexWrap": "wrap"},
-            ),
-            html.P(
-                "Siti = incroci, con i nodi della stessa piazza o dello stesso incrocio "
-                "spezzato (carreggiate separate) uniti. EPDO: mortale 12, ferito 3, solo "
-                "danni 1. Eccesso: incidenti oltre l'atteso del modello per incroci simili. "
-                "'Da controllare': localizzazione o assegnazione degli incidenti da verificare "
-                "(step i05/i06). Il periodo dei dati si sceglie in alto: i periodi sono definiti "
-                "in config.yaml (intersezioni.periodi).",
-                style={"color": "#6b7280", "fontSize": "12px", "padding": "0 4px"},
+                style=STILE_CARD,
             ),
         ],
         style={"padding": "12px", "backgroundColor": "#f3f4f6"},

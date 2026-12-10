@@ -179,10 +179,10 @@ segmenti:
   # Cluster lungo la via (t01): incidenti consecutivi sulla stessa via a non
   # piu' di distanza_max_m l'uno dall'altro; ambito valido con almeno
   # min_incidenti incidenti.
-  distanza_max_m: 50
+  distanza_max_m: 30
   min_incidenti: 5
   # Ambiti piu' lunghi divisi nel distacco piu' grande tra incidenti.
-  lunghezza_max_m: 300
+  lunghezza_max_m: 150
   # Finestre con coordinate buone: i civici degli incidenti di questi periodi
   # (a meno di 50 m dalla via) servono a geocodificare i civici che OSM non ha.
   periodi_coordinate_buone: [["2019-01-01", "2022-03-31"], ["2025-11-01", null]]

@@ -1,29 +1,33 @@
-"""Step c01 - Classifiche combinate intersezioni + tratti di strada.
+"""Step c01 - Classifiche dei black spot per la dashboard (intersezioni e tratti).
 
-Mette insieme i siti delle intersezioni (i05, ``classifiche_intersezioni``)
-e gli ambiti lungo la via (t01, ``classifiche_segmenti``). Gli incidenti non
-si contano due volte: gli ambiti usano solo incidenti non assegnati alle
-intersezioni.
+Mette insieme i siti delle intersezioni (i03/i05) e gli ambiti lungo la via
+(t01/t02). Gli incidenti non si contano due volte: gli ambiti usano solo
+incidenti non assegnati alle intersezioni.
 
-Classifiche per eccesso (atteso: SPF delle intersezioni i03 e SPF dei
-segmenti t02):
+Due viste:
 
-- ``eccesso_vulnerabile``: eccesso EPDO con i pedoni pesati
-  ``vulnerabili.fattore_pedoni`` volte;
-- ``eccesso_EPDO``: eccesso EPDO.
+- ``I``: solo intersezioni;
+- ``IS``: intersezioni + tratti di strada.
 
-Classifiche su grandezze osservate:
+Per ogni vista si prendono i ``N_POOL`` siti con piu' incidenti e tra questi
+si ordina per uno dei quattro criteri:
 
-- ``vulnerabile``: EPDO con gli incidenti con pedoni pesati
-  ``vulnerabili.fattore_pedoni`` volte;
-- ``pedoni_EPDO``: incidenti con pedoni pesati per gravita';
-- ``EPDO``: incidenti pesati per gravita'.
+1. ``eccesso``: eccesso EPDO (atteso dalla SPF delle intersezioni o dei
+   segmenti);
+2. ``incidenti``: numero di incidenti;
+3. ``vulnerabili``: priorita' agli utenti vulnerabili, eccesso EPDO con gli
+   incidenti con pedoni pesati ``vulnerabili.fattore_pedoni`` volte;
+4. ``pedoni``: solo utenti vulnerabili, incidenti con pedoni pesati per
+   gravita' (EPDO pedoni).
 
-Le classifiche delle sole intersezioni restano quelle di i05.
+Output (con il nome del periodo in coda per periodi diversi da "completo"):
 
-Output: ``data/processed/classifiche_combinate.parquet`` e
-``reports/classifiche_combinate.xlsx`` (con il nome del periodo in coda per
-periodi diversi da "completo").
+- ``data/processed/classifiche_siti.parquet``: un record per sito in almeno
+  una classifica, con ranghi ``rango_<vista>_<criterio>``, geometria (nodi
+  degli incroci, linea dei tratti) e controlli;
+- ``data/processed/incidenti_siti.parquet``: incidenti di quei siti, con la
+  posizione registrata (per verificarli sulla mappa);
+- ``reports/classifiche_siti.xlsx``: un foglio per vista e criterio.
 """
 
 from __future__ import annotations
@@ -31,81 +35,166 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 
 from src.config import RADICE_PROGETTO, carica_config
-from src.periodo import con_periodo, nome_periodo
+from src.periodo import con_periodo, date_periodo
 
 log = logging.getLogger("c01_classifiche_combinate")
 
-CATEGORIE = {"semaforizzata": "Intersezione semaforizzata", "non_sem_principale": "Intersezione non sem., rete principale",
-             "non_sem_locale": "Intersezione non sem., locale"}
-N_LISTA = 500
+N_POOL = 500
+CATEGORIE = {"semaforizzata": "Intersezione semaforizzata",
+             "non_sem_principale": "Intersezione non semaforizzata, rete principale",
+             "non_sem_locale": "Intersezione non semaforizzata, strade locali"}
+CRITERI = {"eccesso": ["eccesso_EPDO", "EPDO"], "incidenti": ["n_incidenti", "EPDO"],
+           "vulnerabili": ["eccesso_EPDO_vulnerabile", "EPDO_vulnerabile"],
+           "pedoni": ["EPDO_pedoni", "n_pedoni", "EPDO"]}
+VISTE = {"I": ["intersezione"], "IS": ["intersezione", "tratto di strada"]}
+
+
+def _wgs(xy: np.ndarray, crs: str) -> list[list[float]]:
+    p = gpd.GeoSeries(gpd.points_from_xy(xy[:, 0], xy[:, 1]), crs=crs).to_crs("EPSG:4326")
+    return [[round(a, 6), round(b, 6)] for a, b in zip(p.x, p.y)]
 
 
 def main(config: dict[str, Any]) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    periodo = nome_periodo(config)
+    cfg = config["intersezioni"]
+    crs = config["crs"]["metrico"]
     proc = RADICE_PROGETTO / "data" / "processed"
-    p_int = con_periodo(proc / "classifiche_intersezioni.parquet", periodo)
+    inc_int = pd.read_parquet(RADICE_PROGETTO / cfg["paths"]["assegnati"])
+    periodo, inizio, fine = date_periodo(config, inc_int["data"].max())
+    etichetta_periodo = f"{periodo} ({inizio.date()} - {fine.date()})"
+
+    # --- Intersezioni (siti di i03, controlli di i05) ---
+    siti = gpd.read_file(con_periodo(RADICE_PROGETTO / cfg["paths"]["priorita"], periodo), layer="siti")
+    p_ver = con_periodo(proc / "classifiche_intersezioni.parquet", periodo)
+    ver = pd.read_parquet(p_ver).set_index("id_int") if p_ver.exists() else pd.DataFrame()
+    tutte = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni_finali"]).set_index("id_int")
+    wgs = siti.to_crs("EPSG:4326")
+
+    def motivi(i):
+        if i not in ver.index:
+            return ""
+        r = ver.loc[i]
+        return "; ".join(x for x in [r.get("motivi_controllo"), r.get("anomalie_geometria_assegnazione")]
+                         if isinstance(x, str) and x)
+
+    I = pd.DataFrame({
+        "tipo": "intersezione", "id": "I" + siti["id_int"].astype(str), "id_orig": siti["id_int"],
+        "sito": siti["toponimo"], "categoria": siti["spf_categoria"].map(CATEGORIE),
+        "n_nodi": siti["n_nodi"], "id_nodi": siti["id_nodi"].astype(str),
+        "n_incidenti": siti["n_incidenti"], "n_mortali": siti["n_mortali"], "n_pedoni": siti["n_pedoni"],
+        "EPDO": siti["EPDO_i"], "EPDO_pedoni": siti["EPDO_pedoni"], "EPDO_vulnerabile": siti["EPDO_vulnerabile"],
+        "atteso": siti["E_i"], "eccesso_EPDO": siti["excess_EPDO_i"],
+        "eccesso_EPDO_vulnerabile": siti["excess_EPDO_vulnerabile"], "lunghezza_m": np.nan,
+        "lat": wgs.geometry.y.round(6), "lon": wgs.geometry.x.round(6)})
+    I["andamento"] = I["id_orig"].map(ver["andamento"]) if "andamento" in ver else None
+    I["intervento"] = I["id_orig"].map(ver["intervento"]).fillna("") if "intervento" in ver else ""
+    I["verifica"] = I["id_orig"].map(ver["verifica"]).fillna("ok") if "verifica" in ver else "ok"
+    I["motivi"] = I["id_orig"].map(motivi)
+
+    # --- Tratti di strada (t01/t02) ---
     p_seg = con_periodo(proc / "classifiche_segmenti.parquet", periodo)
-    fattore = float(config.get("vulnerabili", {}).get("fattore_pedoni", 5))
-    parti = []
-    if p_int.exists():
-        i = pd.read_parquet(p_int)
-        parti.append(pd.DataFrame({
-            "tipo": "intersezione", "id": "I" + i["id_int"].astype(str), "sito": i["toponimo"],
-            "categoria": i["spf_categoria"].map(CATEGORIE), "n_incidenti": i["n_incidenti"],
-            "n_mortali": i["n_mortali"], "n_pedoni": i["n_pedoni"], "EPDO": i["EPDO_i"],
-            "EPDO_pedoni": i["EPDO_pedoni"], "EPDO_vulnerabile": i["EPDO_vulnerabile"],
-            "eccesso_EPDO": i["excess_EPDO_i"], "atteso": i["E_i"],
-            "eccesso_EPDO_vulnerabile": i["excess_EPDO_vulnerabile"], "lunghezza_m": np.nan,
-            "verifica": i["verifica"], "lat": i["lat"], "lon": i["lon"], "coords": None,
-            "periodo": i["periodo"]}))
+    S = pd.DataFrame()
     if p_seg.exists():
         s = pd.read_parquet(p_seg)
-        if "EPDO_vulnerabile" not in s:
-            s["EPDO_vulnerabile"] = s["EPDO"] + (fattore - 1) * s["EPDO_pedoni"]
-        parti.append(pd.DataFrame({
-            "tipo": "tratto di strada", "id": "S" + s["id_ambito"].astype(str),
+        ver_s = s["verifica"] if "verifica" in s else pd.Series("ok", index=s.index)
+        S = pd.DataFrame({
+            "tipo": "tratto di strada", "id": "S" + s["id_ambito"].astype(str), "id_orig": s["id_ambito"],
             "sito": s["via"] + " (civici " + s["civici"] + ")", "categoria": "Tratto di strada",
-            "n_incidenti": s["n_incidenti"], "n_mortali": s["n_mortali"], "n_pedoni": s["n_pedoni"],
-            "EPDO": s["EPDO"], "EPDO_pedoni": s["EPDO_pedoni"], "EPDO_vulnerabile": s["EPDO_vulnerabile"],
-            "eccesso_EPDO": s.get("excess_EPDO_i", np.nan), "atteso": s.get("E_i", np.nan),
-            "eccesso_EPDO_vulnerabile": s.get("excess_EPDO_vulnerabile", np.nan), "lunghezza_m": s["lunghezza_m"],
-            "verifica": s.get("verifica", "ok"), "lat": s["lat"], "lon": s["lon"], "coords": s["coords"],
-            "periodo": s["periodo"]}))
-    if not parti:
-        log.warning("Nessuna classifica trovata per il periodo %s", periodo)
-        return
-    d = pd.concat(parti, ignore_index=True)
-    for nome, ordine in [("eccesso_vulnerabile", ["eccesso_EPDO_vulnerabile", "EPDO_vulnerabile"]),
-                         ("eccesso_EPDO", ["eccesso_EPDO", "EPDO"]),
-                         ("vulnerabile", ["EPDO_vulnerabile", "EPDO"]),
-                         ("pedoni_EPDO", ["EPDO_pedoni", "n_pedoni", "EPDO"]),
-                         ("EPDO", ["EPDO", "n_incidenti"])]:
-        o = d.sort_values(ordine, ascending=False, kind="stable")
-        if nome == "pedoni_EPDO":
-            o = o[o["EPDO_pedoni"] > 0]
-        if nome.startswith("eccesso"):
-            o = o[o[ordine[0]].notna()]
-        o = o.head(N_LISTA)
-        d[f"rango_{nome}"] = d["id"].map(dict(zip(o["id"], range(1, len(o) + 1))))
-    d = d[d[[c for c in d if c.startswith("rango_")]].notna().any(axis=1)]
-    d.to_parquet(con_periodo(proc / "classifiche_combinate.parquet", periodo), index=False)
-    rep = con_periodo(RADICE_PROGETTO / "reports" / "classifiche_combinate.xlsx", periodo)
+            "n_nodi": np.nan, "id_nodi": "", "n_incidenti": s["n_incidenti"], "n_mortali": s["n_mortali"],
+            "n_pedoni": s["n_pedoni"], "EPDO": s["EPDO"], "EPDO_pedoni": s["EPDO_pedoni"],
+            "EPDO_vulnerabile": s["EPDO_vulnerabile"], "atteso": s.get("E_i", np.nan),
+            "eccesso_EPDO": s.get("excess_EPDO_i", np.nan),
+            "eccesso_EPDO_vulnerabile": s.get("excess_EPDO_vulnerabile", np.nan),
+            "lunghezza_m": s["lunghezza_m"], "lat": s["lat"], "lon": s["lon"],
+            "andamento": None, "intervento": "", "verifica": ver_s,
+            "motivi": np.where(ver_s == "da controllare",
+                               "numerazione civica incoerente con la lunghezza del tratto", ""),
+            "coords": s["coords"]})
+    d = pd.concat([I, S], ignore_index=True)
+
+    # --- Classifiche: pool dei 500 siti con piu' incidenti per vista ---
+    for vista, tipi in VISTE.items():
+        v = d[d["tipo"].isin(tipi)]
+        pool = v.sort_values(["n_incidenti", "EPDO"], ascending=False, kind="stable").head(N_POOL)
+        for crit, ordine in CRITERI.items():
+            o = pool[pool[ordine[0]].notna()].sort_values(ordine, ascending=False, kind="stable")
+            d[f"rango_{vista}_{crit}"] = d["id"].map(dict(zip(o["id"], range(1, len(o) + 1))))
+    rc = [c for c in d if c.startswith("rango_")]
+    d = d[d[rc].notna().any(axis=1)].copy()
+
+    # Geometria per la mappa: nodi degli incroci (contorno) e linea dei tratti.
+    geo = []
+    coords = d["coords"] if "coords" in d else pd.Series([None] * len(d), index=d.index)
+    for t, idn, c in zip(d["tipo"], d["id_nodi"], coords):
+        if t == "intersezione":
+            ids = [int(n) for n in str(idn).split("|") if n]
+            xy = np.array([[tutte.loc[i].geometry.x, tutte.loc[i].geometry.y] for i in ids if i in tutte.index])
+            geo.append(_wgs(xy, crs) if len(xy) else [])
+        else:
+            geo.append([[float(p[0]), float(p[1])] for p in (c.tolist() if hasattr(c, "tolist") else c)])
+    d["geometria"] = geo
+    d = d.drop(columns=["coords"], errors="ignore")
+    d["periodo"] = etichetta_periodo
+    d.to_parquet(con_periodo(proc / "classifiche_siti.parquet", periodo), index=False)
+
+    # --- Incidenti dei siti (posizione registrata) ---
+    righe = []
+    nodo_sito = {}
+    ii = d[d["tipo"] == "intersezione"]
+    for sid, idn in zip(ii["id"], ii["id_nodi"]):
+        for n in str(idn).split("|"):
+            if n:
+                nodo_sito[int(n)] = sid
+    a = inc_int[(inc_int["esito"] == "assegnato") & inc_int["data"].between(inizio, fine)
+                & inc_int["id_int"].isin(list(nodo_sito))].copy()
+    a["id"] = a["id_int"].map(nodo_sito)
+    a["civico"] = np.nan
+    righe.append(a)
+    p_amb = con_periodo(proc / "incidenti_ambiti.parquet", periodo)
+    if p_amb.exists():
+        amb_inc = pd.read_parquet(p_amb)
+        amb_inc["id"] = "S" + amb_inc["id_ambito"].astype(str)
+        amb_inc = amb_inc[amb_inc["id"].isin(d["id"])]
+        seg = pd.read_parquet(RADICE_PROGETTO / "data" / "interim" / "incidenti_segmenti.parquet")
+        b = seg.merge(amb_inc[["id_incidente", "id"]], on="id_incidente")
+        b["civico"] = b["rif_numero"]
+        righe.append(b)
+    inc = pd.concat(righe, ignore_index=True)
+    for k in ("lat", "lon", "lat_civico", "lon_civico"):
+        inc[k] = np.nan
+    ok = inc["x"].notna()
+    p = gpd.GeoSeries(gpd.points_from_xy(inc.loc[ok, "x"], inc.loc[ok, "y"]), crs=crs).to_crs("EPSG:4326")
+    inc.loc[ok, "lat"], inc.loc[ok, "lon"] = p.y.round(6).to_numpy(), p.x.round(6).to_numpy()
+    if "x_civ" in inc:
+        okc = inc["x_civ"].notna()
+        pc = gpd.GeoSeries(gpd.points_from_xy(inc.loc[okc, "x_civ"], inc.loc[okc, "y_civ"]),
+                           crs=crs).to_crs("EPSG:4326")
+        inc.loc[okc, "lat_civico"], inc.loc[okc, "lon_civico"] = pc.y.round(6).to_numpy(), pc.x.round(6).to_numpy()
+    inc["gravita"] = np.select([inc["n_morti"] > 0, inc["n_feriti"] > 0], ["mortale", "con feriti"], "solo danni")
+    cols = ["id", "id_incidente", "data", "via1", "via2", "civico", "gravita", "coinvolge_pedoni",
+            "coord_affidabili", "lat", "lon", "lat_civico", "lon_civico"]
+    inc = inc[[c for c in cols if c in inc]]
+    inc.to_parquet(con_periodo(proc / "incidenti_siti.parquet", periodo), index=False)
+
+    rep = con_periodo(RADICE_PROGETTO / "reports" / "classifiche_siti.xlsx", periodo)
     with pd.ExcelWriter(rep) as xw:
-        for nome in ["eccesso_vulnerabile", "eccesso_EPDO", "vulnerabile", "pedoni_EPDO", "EPDO"]:
-            col = f"rango_{nome}"
-            o = d[d[col].notna()].sort_values(col).drop(columns=["coords"])
-            o[[col] + [c for c in o.columns if c != col and not c.startswith("rango_")]].to_excel(
-                xw, sheet_name=nome, index=False)
-    for nome in ["eccesso_vulnerabile", "eccesso_EPDO", "vulnerabile", "pedoni_EPDO"]:
-        top = d[d[f"rango_{nome}"] <= 100]
-        log.info("Primi 100 per %s: %s", nome, top["tipo"].value_counts().to_dict())
-    log.info("Salvato %s", rep)
+        for vista in VISTE:
+            for crit in CRITERI:
+                col = f"rango_{vista}_{crit}"
+                o = d[d[col].notna()].sort_values(col).drop(columns=["geometria", "id_nodi"])
+                o[[col] + [c for c in o.columns if not c.startswith("rango_")]].to_excel(
+                    xw, sheet_name=f"{vista}_{crit}"[:31], index=False)
+    for crit in CRITERI:
+        top = d[d[f"rango_IS_{crit}"] <= 100]
+        log.info("Intersezioni + tratti, primi 100 per %-11s %s", crit, top["tipo"].value_counts().to_dict())
+    log.info("Siti in almeno una classifica: %d; incidenti per la mappa: %d", len(d), len(inc))
+    log.info("Salvati classifiche_siti, incidenti_siti, %s", rep)
 
 
 if __name__ == "__main__":

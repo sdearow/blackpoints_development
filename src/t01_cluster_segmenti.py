@@ -115,7 +115,11 @@ def cluster_lungo_via(inc: pd.DataFrame, parti_via: dict, distanza_max: float,
             **{f"inc_{a_}": int((g["anno"] == a_).sum()) for a_ in sorted(inc["anno"].unique())},
             "geometry": geom,
         })
-    return gpd.GeoDataFrame(righe, geometry="geometry", crs=None)
+    amb = gpd.GeoDataFrame(righe, geometry="geometry", crs=None)
+    # Incidenti di ogni ambito (per la mappa della dashboard).
+    inc_amb = inc.loc[inc["gruppo"].isin(amb["id_ambito"] if len(amb) else []),
+                      ["id_incidente", "gruppo"]].rename(columns={"gruppo": "id_ambito"})
+    return amb, inc_amb
 
 
 def main(config: dict[str, Any]) -> None:
@@ -148,7 +152,7 @@ def main(config: dict[str, Any]) -> None:
     log.info("Incidenti con civico lontano dalla via (oltre 150 m, o oltre 50 m in fondo al tratto): %d (esclusi)",
              int(lontani.sum()))
     inc = inc[~lontani]
-    amb = cluster_lungo_via(inc, parti_via, float(cfg_s.get("distanza_max_m", 50)),
+    amb, inc_amb = cluster_lungo_via(inc, parti_via, float(cfg_s.get("distanza_max_m", 50)),
                             int(cfg_s.get("min_incidenti", 5)), config["epdo"]["pesi"],
                             float(cfg_s.get("lunghezza_max_m", 300)))
     amb = amb.set_crs(crs)
@@ -172,6 +176,9 @@ def main(config: dict[str, Any]) -> None:
     amb["coords"] = [list(map(list, np.round(np.asarray(g.coords)[:, :2], 6))) for g in wgs.geometry]
     amb["periodo"] = f"{periodo} ({inizio.date()} - {fine.date()})"
 
+    if inc_amb is not None:
+        inc_amb.to_parquet(con_periodo(RADICE_PROGETTO / "data" / "processed" / "incidenti_ambiti.parquet", periodo),
+                           index=False)
     out = con_periodo(RADICE_PROGETTO / "data" / "processed" / "ambiti_segmenti.gpkg", periodo)
     if out.exists():
         out.unlink()
