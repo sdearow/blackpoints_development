@@ -1655,30 +1655,37 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                 ii = inc[inc["id"] == sel] if "id" in inc else inc.iloc[0:0]
                 mostra = mostra or []
 
-                def hov(q, pos):
+                def riga(q):
                     vie = " / ".join(x for x in [q.get("via1"), q.get("via2")] if isinstance(x, str) and x)
                     civ = f" {int(q['civico'])}" if pd.notna(q.get("civico")) else ""
-                    return (f"{pd.Timestamp(q['data']).date()}<br>{vie}{civ}<br>{q['gravita']}"
-                            + (", con pedoni" if q.get("coinvolge_pedoni") else "")
-                            + f"<br>{pos}"
-                            + ("" if q.get("coord_affidabili") is not False and pos.startswith("posizione del civico")
-                               else ("<br>coordinate affidabili" if q.get("coord_affidabili")
-                                     else "<br>coordinate non affidabili")))
+                    return (f"{pd.Timestamp(q['data']).date()} - {vie}{civ} - {q['gravita']}"
+                            + (", pedoni" if q.get("coinvolge_pedoni") else ""))
 
-                if "reg" in mostra and len(ii):
-                    q = ii[ii["lat"].notna()]
-                    fig.add_trace(_ScatterMap(lat=q["lat"], lon=q["lon"], mode="markers",
-                                              marker=dict(size=7, color="#6b7280", opacity=0.8),
-                                              text=[hov(x, "posizione registrata") for _, x in q.iterrows()],
-                                              hoverinfo="text", showlegend=False))
-                if "civ" in mostra and "lat_civico" in ii:
-                    q = ii[ii["lat_civico"].notna()]
-                    if len(q):
-                        fig.add_trace(_ScatterMap(lat=q["lat_civico"], lon=q["lon_civico"], mode="markers",
-                                                  marker=dict(size=6, color="#1f2937", opacity=0.7),
-                                                  text=[hov(x, "posizione del civico geocodificato")
-                                                        for _, x in q.iterrows()],
-                                                  hoverinfo="text", showlegend=False))
+                def punti(q, clat, clon, colore, titolo):
+                    """Un pallino per posizione: gli incidenti nello stesso punto
+                    (stesso incrocio o stesso civico) sono raggruppati."""
+                    q = q[q[clat].notna()]
+                    if q.empty:
+                        return
+                    g = q.groupby([clat, clon], sort=False)
+                    lat, lon, n, txt = [], [], [], []
+                    for (la, lo), gg in g:
+                        gg = gg.sort_values("data")
+                        righe = [riga(x) for _, x in gg.head(12).iterrows()]
+                        if len(gg) > 12:
+                            righe.append(f"... altri {len(gg) - 12}")
+                        lat.append(la); lon.append(lo); n.append(len(gg))
+                        txt.append(f"<b>{len(gg)} incidenti</b> ({titolo})<br>" + "<br>".join(righe))
+                    fig.add_trace(_ScatterMap(lat=lat, lon=lon, mode="markers",
+                                              marker=dict(size=[6 + 3 * np.sqrt(k) for k in n], color=colore,
+                                                          opacity=0.75),
+                                              text=txt, hoverinfo="text", showlegend=False))
+
+                if "mod" in mostra and len(ii):
+                    punti(ii, "lat", "lon", "#6b7280",
+                          "incrocio assegnato" if r["tipo"] == "intersezione" else "civico geocodificato")
+                if "reg" in mostra and "lat_reg" in ii:
+                    punti(ii, "lat_reg", "lon_reg", "#1f2937", "posizione registrata, coordinate affidabili")
                 lons = [p[0] for p in xy]
                 lats = [p[1] for p in xy]
                 centro = dict(lat=(min(lats) + max(lats)) / 2, lon=(min(lons) + max(lons)) / 2)

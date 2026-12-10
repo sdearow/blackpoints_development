@@ -25,8 +25,9 @@ Output (con il nome del periodo in coda per periodi diversi da "completo"):
 - ``data/processed/classifiche_siti.parquet``: un record per sito in almeno
   una classifica, con ranghi ``rango_<vista>_<criterio>``, geometria (nodi
   degli incroci, linea dei tratti) e controlli;
-- ``data/processed/incidenti_siti.parquet``: incidenti di quei siti, con la
-  posizione registrata (per verificarli sulla mappa);
+- ``data/processed/incidenti_siti.parquet``: incidenti di quei siti nella
+  posizione usata dal modello (incrocio assegnato o civico geocodificato) e,
+  se le coordinate sono affidabili, in quella registrata;
 - ``reports/classifiche_siti.xlsx``: un foglio per vista e criterio.
 """
 
@@ -143,7 +144,7 @@ def main(config: dict[str, Any]) -> None:
     d["periodo"] = etichetta_periodo
     d.to_parquet(con_periodo(proc / "classifiche_siti.parquet", periodo), index=False)
 
-    # --- Incidenti dei siti (posizione registrata) ---
+    # --- Incidenti dei siti ---
     righe = []
     nodo_sito = {}
     ii = d[d["tipo"] == "intersezione"]
@@ -166,19 +167,33 @@ def main(config: dict[str, Any]) -> None:
         b["civico"] = b["rif_numero"]
         righe.append(b)
     inc = pd.concat(righe, ignore_index=True)
-    for k in ("lat", "lon", "lat_civico", "lon_civico"):
-        inc[k] = np.nan
-    ok = inc["x"].notna()
-    p = gpd.GeoSeries(gpd.points_from_xy(inc.loc[ok, "x"], inc.loc[ok, "y"]), crs=crs).to_crs("EPSG:4326")
-    inc.loc[ok, "lat"], inc.loc[ok, "lon"] = p.y.round(6).to_numpy(), p.x.round(6).to_numpy()
+    # Posizione usata nel modello: incrocio a cui l'incidente e' assegnato
+    # (x_ric) o civico geocodificato lungo la via (x_civ). La posizione
+    # registrata si tiene solo dove le coordinate sono affidabili.
+    inc["xm"] = inc["x_ric"] if "x_ric" in inc else np.nan
     if "x_civ" in inc:
-        okc = inc["x_civ"].notna()
-        pc = gpd.GeoSeries(gpd.points_from_xy(inc.loc[okc, "x_civ"], inc.loc[okc, "y_civ"]),
-                           crs=crs).to_crs("EPSG:4326")
-        inc.loc[okc, "lat_civico"], inc.loc[okc, "lon_civico"] = pc.y.round(6).to_numpy(), pc.x.round(6).to_numpy()
+        inc["xm"] = inc["xm"].fillna(inc["x_civ"])
+        inc["ym"] = (inc["y_ric"] if "y_ric" in inc else pd.Series(np.nan, index=inc.index)).fillna(inc["y_civ"])
+    else:
+        inc["ym"] = inc["y_ric"]
+    inc["coord_affidabili"] = inc["coord_affidabili"].astype("boolean") if "coord_affidabili" in inc else pd.NA
+    if "coord_coerenti" in inc:
+        inc["coord_affidabili"] = inc["coord_affidabili"].fillna(inc["coord_coerenti"].astype("boolean"))
+
+    def _a_wgs(x, y, ok):
+        lat = pd.Series(np.nan, index=inc.index)
+        lon = pd.Series(np.nan, index=inc.index)
+        if ok.any():
+            p = gpd.GeoSeries(gpd.points_from_xy(x[ok], y[ok]), crs=crs).to_crs("EPSG:4326")
+            lat[ok], lon[ok] = p.y.round(6).to_numpy(), p.x.round(6).to_numpy()
+        return lat, lon
+
+    inc["lat"], inc["lon"] = _a_wgs(inc["xm"], inc["ym"], inc["xm"].notna())
+    ok_reg = inc["x"].notna() & inc["coord_affidabili"].fillna(False).astype(bool)
+    inc["lat_reg"], inc["lon_reg"] = _a_wgs(inc["x"], inc["y"], ok_reg)
     inc["gravita"] = np.select([inc["n_morti"] > 0, inc["n_feriti"] > 0], ["mortale", "con feriti"], "solo danni")
     cols = ["id", "id_incidente", "data", "via1", "via2", "civico", "gravita", "coinvolge_pedoni",
-            "coord_affidabili", "lat", "lon", "lat_civico", "lon_civico"]
+            "coord_affidabili", "lat", "lon", "lat_reg", "lon_reg"]
     inc = inc[[c for c in cols if c in inc]]
     inc.to_parquet(con_periodo(proc / "incidenti_siti.parquet", periodo), index=False)
 

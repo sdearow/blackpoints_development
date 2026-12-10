@@ -681,9 +681,10 @@ def tab_classifiche() -> html.Div:
                              "border": "1px solid #d1d5db", "borderRadius": "6px"}),
             html.P("Sito selezionato", style=titolo),
             dcc.Checklist(id="cls-mostra",
-                          options=[{"label": " Incidenti (posizione registrata)", "value": "reg"},
-                                   {"label": " Incidenti sul civico geocodificato (tratti)", "value": "civ"}],
-                          value=["reg"], labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
+                          options=[{"label": " Incidenti del sito (incrocio assegnato o civico geocodificato)",
+                                    "value": "mod"},
+                                   {"label": " Posizione registrata (solo coordinate affidabili)", "value": "reg"}],
+                          value=["mod"], labelStyle=stile_label, inputStyle={"marginRight": "6px"}),
             html.Button("Torna alla vista d'insieme", id="cls-reset",
                         style={"marginTop": "4px", "padding": "6px 10px", "backgroundColor": "#ffffff",
                                "color": "#8c1c2c", "border": "1px solid #8c1c2c", "borderRadius": "6px",
@@ -739,8 +740,11 @@ def tab_classifiche() -> html.Div:
                         "assegnati agli incroci. EPDO: mortale 12, ferito 3, solo danni 1. Eccesso: EPDO oltre "
                         "l'atteso del modello (SPF) per siti simili. Utenti vulnerabili: incidenti con pedoni "
                         "pesati 5 volte. Etichetta rossa 'da controllare': localizzazione o assegnazione degli "
-                        "incidenti da verificare (passare il mouse sul nome per i motivi). Clic su un nome: la "
-                        "mappa si sposta sul sito e mostra i suoi incidenti.",
+                        "incidenti da verificare (passare il mouse sul nome per i motivi). Clic su un nome: "
+                        "la mappa si sposta sul sito e mostra i suoi incidenti nella posizione usata dal modello "
+                        "(incrocio a cui sono assegnati o civico geocodificato), raggruppati per punto; la posizione "
+                        "registrata si puo' aggiungere solo per gli incidenti con coordinate affidabili "
+                        "(gen 2019 - mar 2022 e da nov 2025, se coerenti con le vie dichiarate).",
                         style={"color": "#6b7280", "fontSize": "12px", "marginTop": "10px"}),
                 ],
                 style=STILE_CARD,
