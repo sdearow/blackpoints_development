@@ -18,7 +18,10 @@ si ordina per uno dei quattro criteri:
 3. ``vulnerabili``: priorita' agli utenti vulnerabili, eccesso EPDO con gli
    incidenti con pedoni pesati ``vulnerabili.fattore_pedoni`` volte;
 4. ``pedoni``: solo utenti vulnerabili, incidenti con pedoni pesati per
-   gravita' (EPDO pedoni).
+   gravita' (EPDO pedoni). Per questo criterio il gruppo di partenza sono i
+   ``N_POOL`` siti con piu' incidenti con pedoni (``POOL_PER_CRITERIO``):
+   altrimenti gli incroci con pochi incidenti ma quasi tutti con pedoni
+   (es. Piazza Vittorio Emanuele II / Via Mamiani) restano sempre fuori.
 
 Output (con il nome del periodo in coda per periodi diversi da "completo"):
 
@@ -53,6 +56,9 @@ CATEGORIE = {"semaforizzata": "Intersezione semaforizzata",
 CRITERI = {"eccesso": ["eccesso_EPDO", "EPDO"], "incidenti": ["n_incidenti", "EPDO"],
            "vulnerabili": ["eccesso_EPDO_vulnerabile", "EPDO_vulnerabile"],
            "pedoni": ["EPDO_pedoni", "n_pedoni", "EPDO"]}
+# Gruppo di partenza (pool) per criterio: colonne con cui scegliere i N_POOL siti.
+POOL_STANDARD = ["n_incidenti", "EPDO"]
+POOL_PER_CRITERIO = {"pedoni": ["n_pedoni", "EPDO_pedoni", "n_incidenti"]}
 VISTE = {"I": ["intersezione"], "IS": ["intersezione", "tratto di strada"]}
 
 
@@ -200,11 +206,12 @@ def main(config: dict[str, Any]) -> None:
             "coords": s["coords"]})
     d = pd.concat([I, S], ignore_index=True)
 
-    # --- Classifiche: pool dei 500 siti con piu' incidenti per vista ---
+    # --- Classifiche: pool dei 500 siti con piu' incidenti (con pedoni per 'pedoni') ---
     for vista, tipi in VISTE.items():
         v = d[d["tipo"].isin(tipi)]
-        pool = v.sort_values(["n_incidenti", "EPDO"], ascending=False, kind="stable").head(N_POOL)
         for crit, ordine in CRITERI.items():
+            pool = v.sort_values(POOL_PER_CRITERIO.get(crit, POOL_STANDARD), ascending=False,
+                                 kind="stable").head(N_POOL)
             o = pool[pool[ordine[0]].notna()].sort_values(ordine, ascending=False, kind="stable")
             d[f"rango_{vista}_{crit}"] = d["id"].map(dict(zip(o["id"], range(1, len(o) + 1))))
     rc = [c for c in d if c.startswith("rango_")]
