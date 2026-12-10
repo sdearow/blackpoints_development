@@ -1680,8 +1680,12 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                                       marker=dict(size=1, opacity=0, color=v,
                                                   colorscale=[[k / 4, c] for k, c in enumerate(_SCALA_CLS)],
                                                   cmin=vmin, cmax=vmax,
-                                                  colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO)),
-                                                                tickfont=dict(color=_TESTO), thickness=12)),
+                                                  colorbar=dict(title=dict(text=etichetta, font=dict(color=_TESTO,
+                                                                                                     size=11)),
+                                                                tickfont=dict(color=_TESTO, size=10), thickness=10,
+                                                                len=0.4, x=0.99, xanchor="right", y=0.98,
+                                                                yanchor="top", bgcolor="rgba(255,255,255,0.85)",
+                                                                outlinewidth=0, xpad=6, ypad=6)),
                                       hoverinfo="skip", showlegend=False))
             centro = dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean()))
             zoom = 10
