@@ -237,6 +237,13 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
             log.info("Classifiche %s: %d siti, %d incidenti", nome, len(d), len(inc))
         classifiche = dict(sorted(classifiche.items(), key=lambda kv: not kv[0].startswith("completo"))) or None
         layouts.PERIODI = list(classifiche) if classifiche else []
+        if classifiche:
+            # Incroci OSM (destinazioni per le correzioni) e file delle correzioni.
+            nodi = gpd.read_file(_RADICE / config["intersezioni"]["paths"]["intersezioni_finali"]).to_crs("EPSG:4326")
+            classifiche["__nodi__"] = pd.DataFrame({"id_int": nodi["id_int"], "nome": nodi["toponimi"],
+                                                    "lat": nodi.geometry.y, "lon": nodi.geometry.x})
+            from src import correzioni
+            classifiche["__correzioni__"] = correzioni.percorso(config, _RADICE)
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

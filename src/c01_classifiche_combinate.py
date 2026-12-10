@@ -33,6 +33,7 @@ Output (con il nome del periodo in coda per periodi diversi da "completo"):
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -53,6 +54,62 @@ CRITERI = {"eccesso": ["eccesso_EPDO", "EPDO"], "incidenti": ["n_incidenti", "EP
            "vulnerabili": ["eccesso_EPDO_vulnerabile", "EPDO_vulnerabile"],
            "pedoni": ["EPDO_pedoni", "n_pedoni", "EPDO"]}
 VISTE = {"I": ["intersezione"], "IS": ["intersezione", "tratto di strada"]}
+
+
+BRACCIO_M = 30.0      # tronco di ogni strada attorno al nodo (= raggio_assegnazione_m)
+MEZZA_SEZIONE_M = 7.0  # allargamento dei tronchi (mezza carreggiata + marciapiede)
+
+
+def aree_incroci(siti_nodi: list[np.ndarray], siti_vie: list[set], osm: gpd.GeoDataFrame, crs: str,
+                 braccio: float = BRACCIO_M, mezza: float = MEZZA_SEZIONE_M) -> list[list[list[float]]]:
+    """Area dell'incrocio che segue le strade: tronchi delle vie carrabili OSM
+    che formano l'incrocio (``siti_vie``, chiavi dei nomi) entro ``braccio``
+    metri da ogni nodo del sito, piu' lo spazio tra i nodi
+    (piazze, carreggiate separate), allargati di ``mezza`` metri. Restituisce
+    gli anelli esterni in WGS84 (lon, lat), uno per parte del poligono."""
+    from shapely import STRtree
+    from shapely.geometry import MultiPoint, Point
+    from shapely.ops import unary_union
+
+    carr = osm[osm["carrabile"]]
+    linee = carr.geometry.to_numpy()
+    nomi = carr["chiave"].to_numpy()
+    albero = STRtree(linee)
+    poligoni = []
+    for xy, vie in zip(siti_nodi, siti_vie):
+        if len(xy) == 0:
+            poligoni.append(None)
+            continue
+        pts = [Point(x, y) for x, y in xy]
+        interno = MultiPoint(pts).convex_hull.buffer(mezza)
+        ritaglio = unary_union([p.buffer(braccio) for p in pts] + [interno])
+        tutti_nodi = MultiPoint(pts)
+        dentro = MultiPoint(pts).convex_hull.buffer(2.0)
+        pezzi = []
+        for i in albero.query(ritaglio):
+            g = linee[i].intersection(ritaglio)
+            stessa_via = nomi[i] in vie
+            for parte in getattr(g, "geoms", [g]):
+                # Solo le vie dell'incrocio (anche con carreggiate separate) o i
+                # tronchi che passano per un nodo o stanno tra i nodi: le altre
+                # strade vicine restano fuori.
+                if (not parte.is_empty and parte.length > 0
+                        and (stessa_via or parte.distance(tutti_nodi) <= 1.0 or parte.within(dentro))):
+                    pezzi.append(parte.buffer(mezza, cap_style="flat"))
+        area = unary_union(pezzi + [interno, *[p.buffer(mezza * 1.5) for p in pts]])
+        if area.geom_type == "MultiPolygon":
+            # Pezzi staccati lontani dai nodi (altre strade con lo stesso nome).
+            area = unary_union([q for q in area.geoms if q.distance(tutti_nodi) <= 15.0])
+        poligoni.append(area.simplify(1.0))
+    out = gpd.GeoSeries([g if g is not None else Point(0, 0).buffer(1) for g in poligoni], crs=crs).to_crs("EPSG:4326")
+    anelli = []
+    for g, orig in zip(out, poligoni):
+        if orig is None:
+            anelli.append([])
+            continue
+        parti = g.geoms if g.geom_type == "MultiPolygon" else [g]
+        anelli.append([[[round(x, 6), round(y, 6)] for x, y in q.exterior.coords] for q in parti])
+    return anelli
 
 
 def _wgs(xy: np.ndarray, crs: str) -> list[list[float]]:
@@ -130,16 +187,23 @@ def main(config: dict[str, Any]) -> None:
     d = d[d[rc].notna().any(axis=1)].copy()
 
     # Geometria per la mappa: nodi degli incroci (contorno) e linea dei tratti.
-    geo = []
+    geo, nodi_xy, nodi_vie = [], [], []
     coords = d["coords"] if "coords" in d else pd.Series([None] * len(d), index=d.index)
     for t, idn, c in zip(d["tipo"], d["id_nodi"], coords):
         if t == "intersezione":
             ids = [int(n) for n in str(idn).split("|") if n]
             xy = np.array([[tutte.loc[i].geometry.x, tutte.loc[i].geometry.y] for i in ids if i in tutte.index])
             geo.append(_wgs(xy, crs) if len(xy) else [])
+            nodi_xy.append(xy)
+            nodi_vie.append({k for i in ids if i in tutte.index for k in str(tutte.loc[i, "chiavi"]).split("|")})
         else:
             geo.append([[float(p[0]), float(p[1])] for p in (c.tolist() if hasattr(c, "tolist") else c)])
     d["geometria"] = geo
+    # Area degli incroci lungo le strade (per disegnarli in dashboard).
+    from src.i01_intersezioni_osm import carica_osm
+    osm = carica_osm(RADICE_PROGETTO / cfg["rete_osm"], crs)
+    aree = iter(aree_incroci(nodi_xy, nodi_vie, osm, crs))
+    d["area"] = [json.dumps(next(aree)) if t == "intersezione" else "" for t in d["tipo"]]
     d = d.drop(columns=["coords"], errors="ignore")
     d["periodo"] = etichetta_periodo
     d.to_parquet(con_periodo(proc / "classifiche_siti.parquet", periodo), index=False)
@@ -202,7 +266,7 @@ def main(config: dict[str, Any]) -> None:
         for vista in VISTE:
             for crit in CRITERI:
                 col = f"rango_{vista}_{crit}"
-                o = d[d[col].notna()].sort_values(col).drop(columns=["geometria", "id_nodi"])
+                o = d[d[col].notna()].sort_values(col).drop(columns=["geometria", "id_nodi", "area"])
                 o[[col] + [c for c in o.columns if not c.startswith("rango_")]].to_excel(
                     xw, sheet_name=f"{vista}_{crit}"[:31], index=False)
     for crit in CRITERI:

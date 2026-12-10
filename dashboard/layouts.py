@@ -657,6 +657,71 @@ CRITERI_DASH = [
 ]
 
 
+_BOTTONE = {"padding": "6px 10px", "border": "none", "borderRadius": "6px", "fontWeight": "600",
+            "cursor": "pointer", "fontSize": "12px", "marginRight": "6px", "marginTop": "6px"}
+
+
+STILE_LISTA_COMPATTA = {"flex": "0 0 440px", "minWidth": "360px", "maxWidth": "460px"}
+STILE_LISTA_ESTESA = {"flex": "3", "minWidth": "420px"}
+STILE_MAPPA_GRANDE = {"flex": "1", "minWidth": "420px"}
+STILE_MAPPA_PICCOLA = {"flex": "2", "minWidth": "340px"}
+
+
+def _pannello_correzioni() -> html.Div:
+    """Correzione della posizione degli incidenti del sito selezionato."""
+    return html.Div(
+        [
+            dcc.Checklist(id="cls-correggi", options=[{"label": " Correggi posizioni degli incidenti",
+                                                       "value": "on"}],
+                          value=[], inputStyle={"marginRight": "6px"},
+                          labelStyle={"fontWeight": "600", "color": "#8c1c2c", "fontSize": "13px"}),
+            html.Div(
+                [
+                    html.Div(id="cls-corr-istruzioni", style={"fontSize": "12px", "color": "#1f2937",
+                                                              "margin": "6px 0"}),
+                    dcc.Checklist(id="cls-corr-check", options=[], value=[],
+                                  labelStyle={"display": "block", "fontSize": "11px", "color": "#1f2937"},
+                                  inputStyle={"marginRight": "6px"},
+                                  style={"maxHeight": "180px", "overflowY": "auto"}),
+                    dcc.Input(id="cls-corr-nota", type="text", placeholder="Nota (facoltativa)", debounce=False,
+                              style={"width": "100%", "marginTop": "6px", "padding": "5px", "fontSize": "12px",
+                                     "border": "1px solid #d1d5db", "borderRadius": "6px"}),
+                    html.Div([
+                        html.Button("Salva nuova posizione", id="cls-corr-salva",
+                                    style={**_BOTTONE, "backgroundColor": "#8c1c2c", "color": "#ffffff"}),
+                        html.Button("Escludi dal sito (posizione ignota)", id="cls-corr-escludi",
+                                    style={**_BOTTONE, "backgroundColor": "#e5e7eb", "color": "#1f2937"}),
+                        html.Button("Annulla selezione", id="cls-corr-annulla",
+                                    style={**_BOTTONE, "backgroundColor": "#ffffff", "color": "#8c1c2c",
+                                           "border": "1px solid #8c1c2c"}),
+                    ]),
+                    html.Div(id="cls-corr-msg", style={"fontSize": "12px", "color": "#8c1c2c", "marginTop": "6px"}),
+                    html.P("Correzioni salvate per questo sito", style={**STILE_TITOLO_CARD, "marginTop": "12px"}),
+                    dash_table.DataTable(
+                        id="cls-corr-dt", data=[], row_selectable="multi", selected_rows=[], page_size=8,
+                        columns=[{"name": n, "id": c} for c, n in
+                                 [("data", "Data"), ("vie", "Vie"), ("azione", "Correzione"), ("nota", "Nota"),
+                                  ("data_modifica", "Salvata il")]],
+                        style_header={"backgroundColor": "#e5e7eb", "fontWeight": "600", "fontSize": "11px"},
+                        style_cell={"fontSize": "11px", "textAlign": "left", "whiteSpace": "normal",
+                                    "height": "auto", "padding": "3px 6px"}),
+                    html.Button("Annulla le correzioni selezionate", id="cls-corr-rimuovi",
+                                style={**_BOTTONE, "backgroundColor": "#ffffff", "color": "#1f2937",
+                                       "border": "1px solid #d1d5db"}),
+                    html.P("Le correzioni si salvano in data/raw/correzioni_incidenti.csv e restano in rosso sulla "
+                           "mappa. Le classifiche cambiano dopo aver lanciato run_pipeline_correzioni.",
+                           style={"fontSize": "11px", "color": "#6b7280", "marginTop": "8px"}),
+                ],
+                id="cls-corr-corpo", style={"display": "none"},
+            ),
+            dcc.Store(id="cls-corr-ids", data=[]),
+            dcc.Store(id="cls-corr-dest"),
+            dcc.Store(id="cls-corr-ver", data=0),
+        ],
+        style={"marginTop": "10px", "borderTop": "1px solid #e5e7eb", "paddingTop": "8px"},
+    )
+
+
 def tab_classifiche() -> html.Div:
     stile_label = {"display": "block", "color": "#1f2937", "fontSize": "13px",
                    "marginBottom": "6px"}
@@ -707,9 +772,10 @@ def tab_classifiche() -> html.Div:
                     "height": "auto", "cursor": "pointer"},
         style_cell_conditional=[
             {"if": {"column_id": c}, "textAlign": "left"} for c in ["sito", "tipo", "andamento", "intervento"]
-        ] + [{"if": {"column_id": "sito"}, "minWidth": "260px", "maxWidth": "380px", "fontSize": "12px"},
+        ] + [{"if": {"column_id": "sito"}, "minWidth": "200px", "maxWidth": "380px", "fontSize": "12px"},
              {"if": {"column_id": "intervento"}, "maxWidth": "200px"}],
         css=[{"selector": ".dash-cell-value p", "rule": "margin: 0;"},
+             {"selector": ".show-hide", "rule": "display: none;"},
              {"selector": ".badge", "rule": "background:#8c1c2c;color:#fff;border-radius:4px;"
                                             "padding:0 5px;margin-left:6px;font-size:10px;white-space:nowrap;"}],
     )
@@ -718,10 +784,19 @@ def tab_classifiche() -> html.Div:
             html.Div(
                 [
                     controlli,
-                    html.Div([html.P(id="cls-titolo-lista", style=STILE_TITOLO_CARD), tabella],
-                             style={**STILE_CARD, "flex": "3", "minWidth": "420px"}),
-                    html.Div(dcc.Graph(id="cls-mappa", style={"height": "760px"}, config={"scrollZoom": True}),
-                             style={**STILE_CARD, "flex": "2", "minWidth": "340px"}),
+                    html.Div([
+                        html.Div([
+                            html.P(id="cls-titolo-lista", style={**STILE_TITOLO_CARD, "flex": "1", "margin": "0"}),
+                            html.Button("Estendi tabella", id="cls-estendi", n_clicks=0,
+                                        style={**_BOTTONE, "marginTop": "0", "backgroundColor": "#ffffff",
+                                               "color": "#8c1c2c", "border": "1px solid #8c1c2c"}),
+                        ], style={"display": "flex", "alignItems": "center", "gap": "8px", "marginBottom": "8px"}),
+                        tabella],
+                        id="cls-card-lista", style={**STILE_CARD, **STILE_LISTA_COMPATTA}),
+                    html.Div([dcc.Graph(id="cls-mappa", style={"height": "780px"}, responsive=True,
+                                        config={"scrollZoom": True}),
+                              _pannello_correzioni()],
+                             id="cls-card-mappa", style={**STILE_CARD, **STILE_MAPPA_GRANDE}),
                 ],
                 style={"display": "flex", "gap": "12px", "flexWrap": "wrap", "alignItems": "flex-start"},
             ),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import traceback
 from typing import Any
@@ -1467,8 +1468,19 @@ def _fmt(x, cifre=1):
     return None if pd.isna(x) else round(float(x), cifre)
 
 
+def _e_sito(cd) -> bool:
+    return isinstance(cd, str) and len(cd) > 1 and cd[0] in "IS" and cd[1:].isdigit()
+
+
 def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame, pd.DataFrame]]) -> None:
-    from dash import ctx
+    from dash import ctx, no_update
+    from src import correzioni
+
+    nodi = dati.pop("__nodi__", pd.DataFrame(columns=["id_int", "nome", "lat", "lon"]))
+    p_corr = dati.pop("__correzioni__", None)
+
+    def _corr() -> pd.DataFrame:
+        return correzioni.leggi(p_corr) if p_corr is not None else pd.DataFrame(columns=correzioni.COLONNE)
 
     def _dati(periodo):
         return dati.get(periodo) or next(iter(dati.values()))
@@ -1494,6 +1506,26 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
         Input("cls-top", "value"),
     )
     def aggiorna_lista(vista, criterio, periodo, top):
+        return _aggiorna_lista(vista, criterio, periodo, top)
+
+    @app.callback(
+        Output("cls-dt", "hidden_columns"),
+        Output("cls-card-lista", "style"),
+        Output("cls-card-mappa", "style"),
+        Output("cls-estendi", "children"),
+        Input("cls-estendi", "n_clicks"),
+    )
+    def estendi_tabella(n):
+        from dashboard.layouts import (STILE_CARD, STILE_LISTA_COMPATTA, STILE_LISTA_ESTESA,
+                                       STILE_MAPPA_GRANDE, STILE_MAPPA_PICCOLA)
+        if (n or 0) % 2:
+            return [], {**STILE_CARD, **STILE_LISTA_ESTESA}, {**STILE_CARD, **STILE_MAPPA_PICCOLA}, "Riduci tabella"
+        nascoste = ["tipo", "EPDO", "EPDO_pedoni", "atteso", "eccesso_EPDO", "eccesso_EPDO_vulnerabile",
+                    "andamento", "intervento"]
+        return (nascoste, {**STILE_CARD, **STILE_LISTA_COMPATTA}, {**STILE_CARD, **STILE_MAPPA_GRANDE},
+                "Estendi tabella")
+
+    def _aggiorna_lista(vista, criterio, periodo, top):
         d, col = _lista(periodo, vista, criterio, top)
         badge = '<span class="badge">da controllare</span>'
         righe = []
@@ -1562,7 +1594,7 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                 cd = click["points"][0].get("customdata")
             except (TypeError, KeyError, IndexError):
                 raise PreventUpdate
-            if not cd or not isinstance(cd, str) or cd == sel:
+            if not _e_sito(cd) or cd == sel:
                 raise PreventUpdate
             return cd
         if t in ("cls-tipo", "cls-classifica", "cls-periodo", "cls-top") and sel is None:
@@ -1586,8 +1618,12 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
         Input("cls-top", "value"),
         Input("cls-sel", "data"),
         Input("cls-mostra", "value"),
+        Input("cls-correggi", "value"),
+        Input("cls-corr-ids", "data"),
+        Input("cls-corr-dest", "data"),
+        Input("cls-corr-ver", "data"),
     )
-    def aggiorna_mappa_cls(vista, criterio, periodo, top, sel, mostra):
+    def aggiorna_mappa_cls(vista, criterio, periodo, top, sel, mostra, correggi, ids_sel, dest, _ver):
         try:
             d, col = _lista(periodo, vista, criterio, top)
             if d.empty:
@@ -1642,11 +1678,17 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                 r = r_sel.iloc[0]
                 xy = _coords(r["geometria"]) or [(float(r["lon"]), float(r["lat"]))]
                 if r["tipo"] == "intersezione":
-                    poli = _contorno_incrocio(xy)
-                    fig.add_trace(_ScatterMap(lon=[p[0] for p in poli], lat=[p[1] for p in poli], mode="lines",
-                                              fill="toself", fillcolor="rgba(140,28,44,0.15)",
-                                              line=dict(width=2, color=_ROSSO), hoverinfo="skip",
-                                              showlegend=False))
+                    try:
+                        parti = json.loads(r.get("area") or "[]")
+                    except (TypeError, ValueError):
+                        parti = []
+                    parti = parti or [_contorno_incrocio(xy)]
+                    for poli in parti:
+                        fig.add_trace(_ScatterMap(lon=[p[0] for p in poli], lat=[p[1] for p in poli],
+                                                  mode="lines", fill="toself", fillcolor="rgba(140,28,44,0.15)",
+                                                  line=dict(width=2, color=_ROSSO), hoverinfo="skip",
+                                                  showlegend=False))
+                    xy = [tuple(p) for poli in parti for p in poli] or xy
                 else:
                     fig.add_trace(_ScatterMap(lon=[p[0] for p in xy], lat=[p[1] for p in xy], mode="lines",
                                               line=dict(width=12, color="rgba(140,28,44,0.35)"),
@@ -1661,31 +1703,78 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                     return (f"{pd.Timestamp(q['data']).date()} - {vie}{civ} - {q['gravita']}"
                             + (", pedoni" if q.get("coinvolge_pedoni") else ""))
 
-                def punti(q, clat, clon, colore, titolo):
+                in_corr = bool(correggi)
+                cor = _corr()
+                cor_sito = cor[cor["id_incidente"].isin(ii["id_incidente"])] if len(ii) else cor.iloc[0:0]
+                gia = set(cor_sito["id_incidente"])
+                ids_sel = set(ids_sel or [])
+
+                def punti(q, clat, clon, colore, titolo, cliccabile=False):
                     """Un pallino per posizione: gli incidenti nello stesso punto
                     (stesso incrocio o stesso civico) sono raggruppati."""
                     q = q[q[clat].notna()]
                     if q.empty:
                         return
-                    g = q.groupby([clat, clon], sort=False)
-                    lat, lon, n, txt = [], [], [], []
-                    for (la, lo), gg in g:
+                    lat, lon, n, txt, cd = [], [], [], [], []
+                    for (la, lo), gg in q.groupby([clat, clon], sort=False):
                         gg = gg.sort_values("data")
                         righe = [riga(x) for _, x in gg.head(12).iterrows()]
                         if len(gg) > 12:
                             righe.append(f"... altri {len(gg) - 12}")
                         lat.append(la); lon.append(lo); n.append(len(gg))
-                        txt.append(f"<b>{len(gg)} incidenti</b> ({titolo})<br>" + "<br>".join(righe))
+                        txt.append(f"<b>{len(gg)} incidenti</b> ({titolo})<br>" + "<br>".join(righe)
+                                   + ("<br><i>clic per sceglierli e spostarli</i>" if cliccabile else ""))
+                        cd.append("C|" + ",".join(gg["id_incidente"]))
                     fig.add_trace(_ScatterMap(lat=lat, lon=lon, mode="markers",
                                               marker=dict(size=[6 + 3 * np.sqrt(k) for k in n], color=colore,
                                                           opacity=0.75),
-                                              text=txt, hoverinfo="text", showlegend=False))
+                                              text=txt, hoverinfo="text", customdata=cd, showlegend=False))
 
-                if "mod" in mostra and len(ii):
-                    punti(ii, "lat", "lon", "#6b7280",
-                          "incrocio assegnato" if r["tipo"] == "intersezione" else "civico geocodificato")
+                if ("mod" in mostra or in_corr) and len(ii):
+                    punti(ii[~ii["id_incidente"].isin(gia)], "lat", "lon", "#6b7280",
+                          "incrocio assegnato" if r["tipo"] == "intersezione" else "civico geocodificato",
+                          cliccabile=in_corr)
                 if "reg" in mostra and "lat_reg" in ii:
-                    punti(ii, "lat_reg", "lon_reg", "#1f2937", "posizione registrata, coordinate affidabili")
+                    punti(ii[~ii["id_incidente"].isin(gia)], "lat_reg", "lon_reg", "#1f2937",
+                          "posizione registrata, coordinate affidabili", cliccabile=in_corr)
+                # Correzioni gia' salvate: in rosso nella nuova posizione.
+                spost = cor_sito[~cor_sito["escludi"] & cor_sito["lat"].notna()]
+                if len(spost):
+                    q = ii.drop(columns=["lat", "lon"]).merge(
+                        spost[["id_incidente", "lat", "lon"]].astype({"lat": float, "lon": float}), on="id_incidente")
+                    punti(q, "lat", "lon", _ROSSO, "spostati a mano, da ricalcolare", cliccabile=in_corr)
+                if in_corr:
+                    # Incroci OSM vicini: clic per spostare gli incidenti sull'incrocio.
+                    c_lat, c_lon = float(r["lat"]), float(r["lon"])
+                    dlat, dlon = 400 / _M_LAT, 400 / (_M_LAT * np.cos(np.radians(c_lat)))
+                    vic = nodi[nodi["lat"].between(c_lat - dlat, c_lat + dlat)
+                               & nodi["lon"].between(c_lon - dlon, c_lon + dlon)]
+                    if ids_sel:
+                        # Griglia invisibile (passo 6 m): clic in un punto qualsiasi della mappa.
+                        gx = np.arange(-60, 61) * 6 / (_M_LAT * np.cos(np.radians(c_lat)))
+                        gy = np.arange(-60, 61) * 6 / _M_LAT
+                        GX, GY = np.meshgrid(c_lon + gx, c_lat + gy)
+                        fig.add_trace(_ScatterMap(lat=GY.ravel(), lon=GX.ravel(), mode="markers",
+                                                  marker=dict(size=10, opacity=0), hoverinfo="none",
+                                                  customdata=["G"] * GX.size, showlegend=False))
+                        q = ii[ii["id_incidente"].isin(ids_sel)]
+                        q = q.drop(columns=["lat", "lon"]).merge(
+                            pd.concat([ii[["id_incidente", "lat", "lon"]][~ii["id_incidente"].isin(gia)],
+                                       spost[["id_incidente", "lat", "lon"]].astype({"lat": float, "lon": float})]),
+                            on="id_incidente")
+                        fig.add_trace(_ScatterMap(lat=q["lat"], lon=q["lon"], mode="markers",
+                                                  marker=dict(size=18, color="#f59e0b", opacity=0.5),
+                                                  hoverinfo="skip", showlegend=False))
+                    fig.add_trace(_ScatterMap(lat=vic["lat"], lon=vic["lon"], mode="markers",
+                                              marker=dict(size=9, color="#2563eb", opacity=0.6),
+                                              text=["Incrocio OSM: " + str(t).replace("|", " / ") for t in vic["nome"]],
+                                              hoverinfo="text",
+                                              customdata=[f"N|{a}|{b}" for a, b in zip(vic["lat"], vic["lon"])],
+                                              showlegend=False))
+                    if dest:
+                        fig.add_trace(_ScatterMap(lat=[dest["lat"]], lon=[dest["lon"]], mode="markers",
+                                                  marker=dict(size=16, color=_ROSSO),
+                                                  text=["Nuova posizione"], hoverinfo="text", showlegend=False))
                 lons = [p[0] for p in xy]
                 lats = [p[1] for p in xy]
                 centro = dict(lat=(min(lats) + max(lats)) / 2, lon=(min(lons) + max(lons)) / 2)
@@ -1698,6 +1787,119 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
         except Exception:
             log.error("Errore mappa classifiche:\n%s", traceback.format_exc())
             return _figura_vuota("Errore")
+
+    @app.callback(
+        Output("cls-corr-ids", "data"),
+        Output("cls-corr-dest", "data"),
+        Input("cls-mappa", "clickData"),
+        Input("cls-sel", "data"),
+        Input("cls-correggi", "value"),
+        Input("cls-corr-annulla", "n_clicks"),
+        Input("cls-corr-ver", "data"),
+        State("cls-corr-ids", "data"),
+        prevent_initial_call=True,
+    )
+    def scegli_correzione(click, _sel, correggi, _ann, _ver, ids):
+        if ctx.triggered_id != "cls-mappa":
+            return [], None
+        if not correggi:
+            raise PreventUpdate
+        try:
+            pt = click["points"][0]
+            cd = pt.get("customdata")
+        except (TypeError, KeyError, IndexError):
+            raise PreventUpdate
+        if isinstance(cd, str) and cd.startswith("C|"):
+            return cd[2:].split(","), None
+        if ids and isinstance(cd, str) and cd.startswith("N|"):
+            _, la, lo = cd.split("|")
+            return no_update, {"lat": round(float(la), 6), "lon": round(float(lo), 6)}
+        if ids and cd == "G":
+            return no_update, {"lat": round(float(pt["lat"]), 6), "lon": round(float(pt["lon"]), 6)}
+        raise PreventUpdate
+
+    @app.callback(
+        Output("cls-corr-corpo", "style"),
+        Output("cls-corr-istruzioni", "children"),
+        Output("cls-corr-check", "options"),
+        Output("cls-corr-check", "value"),
+        Output("cls-corr-dt", "data"),
+        Output("cls-corr-dt", "selected_rows"),
+        Input("cls-correggi", "value"),
+        Input("cls-sel", "data"),
+        Input("cls-corr-ids", "data"),
+        Input("cls-corr-dest", "data"),
+        Input("cls-corr-ver", "data"),
+        Input("cls-periodo", "value"),
+    )
+    def pannello_correzioni(correggi, sel, ids, dest, _ver, periodo):
+        if not correggi:
+            return {"display": "none"}, "", [], [], [], []
+        if not sel:
+            return {}, "Seleziona un sito nella lista.", [], [], [], []
+        _, inc = _dati(periodo)
+        ii = inc[inc["id"] == sel]
+        cor = _corr()
+        cor_sito = cor[cor["id_incidente"].isin(ii["id_incidente"])].merge(
+            ii[["id_incidente", "data", "via1", "via2"]], on="id_incidente", how="left")
+        tab = [{"id_incidente": x["id_incidente"],
+                "data": str(pd.Timestamp(x["data"]).date()) if pd.notna(x["data"]) else "",
+                "vie": " / ".join(v for v in [x["via1"], x["via2"]] if isinstance(v, str)),
+                "azione": "esclusa dal sito" if x["escludi"] else f"spostato a {x['lat']:.5f}, {x['lon']:.5f}",
+                "nota": x["nota"] if isinstance(x["nota"], str) else "", "data_modifica": x["data_modifica"]}
+               for _, x in cor_sito.iterrows()]
+        if not ids:
+            return ({}, "Clicca su un pallino grigio (o rosso) per scegliere gli incidenti da spostare.",
+                    [], [], tab, [])
+        q = ii[ii["id_incidente"].isin(ids)].sort_values("data")
+        opz = [{"label": f" {pd.Timestamp(x['data']).date()} - "
+                         + " / ".join(v for v in [x["via1"], x["via2"]] if isinstance(v, str))
+                         + (f" {int(x['civico'])}" if pd.notna(x.get("civico")) else "") + f" - {x['gravita']}",
+                "value": x["id_incidente"]} for _, x in q.iterrows()]
+        testo = [html.B(f"{len(opz)} incidenti scelti"), " (togli la spunta a quelli da lasciare dove sono). ",
+                 ("Nuova posizione: " + f"{dest['lat']:.5f}, {dest['lon']:.5f}" if dest else
+                  "Ora clicca sulla mappa nel punto giusto, oppure su un incrocio (pallino blu).")]
+        return {}, testo, opz, [o["value"] for o in opz], tab, []
+
+    @app.callback(
+        Output("cls-corr-ver", "data"),
+        Output("cls-corr-msg", "children"),
+        Output("cls-corr-nota", "value"),
+        Input("cls-corr-salva", "n_clicks"),
+        Input("cls-corr-escludi", "n_clicks"),
+        Input("cls-corr-rimuovi", "n_clicks"),
+        State("cls-corr-check", "value"),
+        State("cls-corr-dest", "data"),
+        State("cls-corr-nota", "value"),
+        State("cls-sel", "data"),
+        State("cls-corr-dt", "data"),
+        State("cls-corr-dt", "selected_rows"),
+        State("cls-corr-ver", "data"),
+        prevent_initial_call=True,
+    )
+    def salva_correzione(_s, _e, _r, scelti, dest, nota, sel, righe, sel_righe, ver):
+        if p_corr is None:
+            return no_update, "File delle correzioni non configurato.", no_update
+        t = ctx.triggered_id
+        try:
+            if t == "cls-corr-rimuovi":
+                ids = [righe[i]["id_incidente"] for i in (sel_righe or []) if i < len(righe or [])]
+                if not ids:
+                    return no_update, "Seleziona nella tabella le correzioni da annullare.", no_update
+                n = correzioni.rimuovi(p_corr, ids)
+                return (ver or 0) + 1, f"Annullate {n} correzioni.", no_update
+            if not scelti:
+                return no_update, "Nessun incidente scelto.", no_update
+            if t == "cls-corr-escludi":
+                n = correzioni.aggiungi(p_corr, scelti, None, None, True, nota, sel)
+                return (ver or 0) + 1, f"{n} incidenti esclusi dal sito.", ""
+            if not dest:
+                return no_update, "Clicca prima sulla mappa il punto della nuova posizione.", no_update
+            n = correzioni.aggiungi(p_corr, scelti, dest["lat"], dest["lon"], False, nota, sel)
+            return (ver or 0) + 1, f"Salvata la nuova posizione di {n} incidenti.", ""
+        except Exception as e:  # es. file aperto in Excel
+            log.error("Errore salvataggio correzioni:\n%s", traceback.format_exc())
+            return no_update, f"Errore nel salvataggio ({e}). Il file e' aperto in Excel?", no_update
 
     @app.callback(
         Output("cls-download", "data"),

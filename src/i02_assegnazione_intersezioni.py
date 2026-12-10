@@ -23,7 +23,9 @@ coordinate affidabili (entro 50 m dalla loro posizione):
   reports/verifica_incroci_complessi.xlsx) e non entra nell'analisi.
 
 Le correzioni manuali (``correzioni_manuali``, CSV con colonne via1, via2,
-lat, lon oppure escludi=si) prevalgono su tutto.
+lat, lon oppure escludi=si) prevalgono sulla ricollocazione; le correzioni
+del singolo incidente fatte dalla dashboard (``correzioni_incidenti``, vedi
+src/correzioni.py) prevalgono su tutto.
 
 Il punto ricollocato viene assegnato all'intersezione OSM (step i01) che
 contiene entrambe le vie entro ``raggio_assegnazione_nomi_m``, altrimenti alla
@@ -216,6 +218,25 @@ def applica_correzioni(inc: pd.DataFrame, percorso, crs: str) -> pd.DataFrame:
 METODI_POSIZIONE_AFFIDABILE = {"nucleo_stabile", "correzione_manuale"}
 
 
+def applica_correzioni_incidenti(inc: pd.DataFrame, config: dict[str, Any], crs: str) -> pd.DataFrame:
+    """Correzioni del singolo incidente fatte dalla dashboard (src/correzioni.py):
+    prevalgono su tutto il resto."""
+    from src import correzioni
+    cor = correzioni.leggi(correzioni.percorso(config, RADICE_PROGETTO))
+    if cor.empty:
+        return inc
+    cor = correzioni.in_metrico(cor, crs).set_index("id_incidente")
+    sp = inc["id_incidente"].map(cor["xc"]).notna()
+    inc.loc[sp, "x_ric"] = inc.loc[sp, "id_incidente"].map(cor["xc"]).to_numpy()
+    inc.loc[sp, "y_ric"] = inc.loc[sp, "id_incidente"].map(cor["yc"]).to_numpy()
+    inc.loc[sp, "metodo"] = "spostamento_manuale"
+    esc = inc["id_incidente"].map(cor["escludi"]).fillna(False).astype(bool)
+    inc.loc[esc, ["x_ric", "y_ric"]] = np.nan
+    inc.loc[esc, "metodo"] = "escluso_manuale"
+    log.info("Correzioni dalla dashboard: %d incidenti spostati, %d esclusi", int(sp.sum()), int(esc.sum()))
+    return inc
+
+
 def assegna(inc: pd.DataFrame, inter: gpd.GeoDataFrame, idx: IndiceIncroci,
             raggio: float, raggio_nomi: float, raggio_affidabile: float) -> pd.DataFrame:
     """Intersezione che contiene entrambe le vie entro ``raggio_nomi`` (largo:
@@ -234,6 +255,13 @@ def assegna(inc: pd.DataFrame, inter: gpd.GeoDataFrame, idx: IndiceIncroci,
         if not np.isfinite(r.x_ric):
             id_out.append(pd.NA)
             d_out.append(np.nan)
+            continue
+        if r.metodo == "spostamento_manuale":
+            # Spostato a mano: conta il punto scelto, non i nomi delle vie.
+            d, j = albero.query((r.x_ric, r.y_ric))
+            ok = d <= raggio
+            id_out.append(ids[j] if ok else pd.NA)
+            d_out.append(float(d) if ok else np.nan)
             continue
         c1, _ = idx.risolvi_nome(r.via1)
         c2, _ = idx.risolvi_nome(r.via2)
@@ -357,6 +385,7 @@ def main(config: dict[str, Any]) -> None:
 
     inc = ricolloca(inc, coppie, affidabili)
     inc = applica_correzioni(inc, RADICE_PROGETTO / cfg["correzioni_manuali"], crs)
+    inc = applica_correzioni_incidenti(inc, config, crs)
 
     inter = gpd.read_file(RADICE_PROGETTO / cfg["paths"]["intersezioni"])
     inc = assegna(inc, inter, idx, float(cfg["raggio_assegnazione_m"]),

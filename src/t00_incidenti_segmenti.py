@@ -368,6 +368,21 @@ def main(config: dict[str, Any]) -> None:
 
     seg["usabile_black_spot"] = seg["rif_tipo"].isin(TIPI_USABILI) & seg["x_civ"].notna()
 
+    # Correzioni del singolo incidente dalla dashboard (src/correzioni.py).
+    from src import correzioni
+    cor = correzioni.leggi(correzioni.percorso(config, RADICE_PROGETTO))
+    if len(cor):
+        cor = correzioni.in_metrico(cor, config["crs"]["metrico"]).set_index("id_incidente")
+        sp = seg["id_incidente"].map(cor["xc"]).notna()
+        seg.loc[sp, "x_civ"] = seg.loc[sp, "id_incidente"].map(cor["xc"]).to_numpy()
+        seg.loc[sp, "y_civ"] = seg.loc[sp, "id_incidente"].map(cor["yc"]).to_numpy()
+        seg.loc[sp, "metodo_civico"] = "correzione manuale"
+        seg.loc[sp, "usabile_black_spot"] = True
+        esc = seg["id_incidente"].map(cor["escludi"]).fillna(False).astype(bool)
+        seg.loc[esc, "metodo_civico"] = "escluso manualmente"
+        seg.loc[esc, "usabile_black_spot"] = False
+        log.info("Correzioni dalla dashboard lungo le strade: %d spostati, %d esclusi", int(sp.sum()), int(esc.sum()))
+
     # Tabelle per anno.
     tab_tipo = seg.pivot_table(index="anno", columns="rif_tipo", values="id_incidente",
                                aggfunc="size", fill_value=0)

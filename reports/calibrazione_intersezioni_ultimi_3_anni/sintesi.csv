@@ -1,4 +1,4 @@
 categoria,n_siti,incidenti_O,attesi_E,alpha,pseudo_R2_McFadden,pearson_df,siti_0_oss,siti_0_att,chi2_distribuzione_conteggi,OE_decili_min,OE_decili_max,decili_con_1_nell_IC95,CURE_flusso_fuori_bande,CURE_flusso_max_sigma,CURE_E_fuori_bande,moran_I_residui,moran_p,OE_fuori_campione,OE_fc_ic_basso,OE_fc_ic_alto,logvero_media_fuori_campione,logvero_media_nel_campione,OE_decili_fuori_campione_min,OE_decili_fuori_campione_max
 non_sem_locale,12759,7542,7533.7,2.157,0.1,1.27,9529,9542.1,3.1,0.55,1.37,8/10,0.01,1.69,0.093,0.067,0.001,1.0,0.954,1.046,-0.86,-0.858,0.752,1.13
-non_sem_principale,6594,14112,14245.8,1.79,0.046,1.61,3083,3071.7,10.1,0.86,1.19,5/10,0.192,2.59,0.033,0.035,0.002,0.991,0.947,1.035,-1.789,-1.784,0.85,1.129
+non_sem_principale,6594,14112,14245.8,1.79,0.046,1.61,3083,3071.7,10.1,0.86,1.19,5/10,0.192,2.59,0.033,0.035,0.001,0.991,0.947,1.035,-1.789,-1.784,0.85,1.129
 semaforizzata,1045,9441,9429.1,0.622,0.059,0.99,104,81.6,18.2,0.95,1.13,10/10,0.004,1.14,0.002,0.101,0.001,0.996,0.936,1.056,-3.087,-3.063,0.895,1.099
