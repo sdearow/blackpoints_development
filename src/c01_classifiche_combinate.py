@@ -112,6 +112,30 @@ def aree_incroci(siti_nodi: list[np.ndarray], siti_vie: list[set], osm: gpd.GeoD
     return anelli
 
 
+def municipi_dei_siti(d: pd.DataFrame, percorso) -> pd.Series:
+    """Municipio (numero romano) in cui ricade il punto del sito (incrocio:
+    nodo principale; tratto: punto medio)."""
+    if not percorso.exists():
+        log.warning("Perimetri dei municipi non trovati (%s): colonna municipio vuota", percorso)
+        return pd.Series("", index=d.index)
+    mun = gpd.read_file(percorso).to_crs("EPSG:4326")
+    col = "Attuale" if "Attuale" in mun else mun.columns[0]
+    pts = gpd.GeoDataFrame(index=d.index, geometry=gpd.points_from_xy(d["lon"], d["lat"]), crs="EPSG:4326")
+    j = gpd.sjoin(pts, mun[[col, "geometry"]], how="left", predicate="within")
+    j = j[~j.index.duplicated()]
+    out = j[col].reindex(d.index)
+    # Punti appena fuori dal perimetro (bordo, fiume): municipio piu' vicino.
+    manc = out.isna()
+    if manc.any():
+        m = mun.to_crs(3857)
+        p = pts.loc[manc].to_crs(3857)
+        vic = gpd.sjoin_nearest(p, m[[col, "geometry"]], how="left", max_distance=500)
+        vic = vic[~vic.index.duplicated()]
+        out.loc[manc] = vic[col].reindex(p.index)
+    log.info("Siti per municipio: %s", out.fillna("fuori Roma").value_counts().to_dict())
+    return out.fillna("fuori Roma").astype(str)
+
+
 def _wgs(xy: np.ndarray, crs: str) -> list[list[float]]:
     p = gpd.GeoSeries(gpd.points_from_xy(xy[:, 0], xy[:, 1]), crs=crs).to_crs("EPSG:4326")
     return [[round(a, 6), round(b, 6)] for a, b in zip(p.x, p.y)]
@@ -205,6 +229,7 @@ def main(config: dict[str, Any]) -> None:
     aree = iter(aree_incroci(nodi_xy, nodi_vie, osm, crs))
     d["area"] = [json.dumps(next(aree)) if t == "intersezione" else "" for t in d["tipo"]]
     d = d.drop(columns=["coords"], errors="ignore")
+    d["municipio"] = municipi_dei_siti(d, RADICE_PROGETTO / cfg.get("municipi", "data/raw/municipi/municipi_2013.shp"))
     d["periodo"] = etichetta_periodo
     d.to_parquet(con_periodo(proc / "classifiche_siti.parquet", periodo), index=False)
 

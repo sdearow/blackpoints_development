@@ -201,6 +201,27 @@ def _carica_valutazioni(processed_dir: Path) -> pd.DataFrame | None:
     return val
 
 
+def _carica_municipi(percorso: Path) -> dict | None:
+    """Perimetri dei municipi per la mappa: linee (lon/lat con None tra le
+    parti) ed etichette al centro di ogni municipio."""
+    if not percorso.exists():
+        log.warning("Perimetri dei municipi non trovati: %s", percorso)
+        return None
+    g = gpd.read_file(percorso)
+    col = "Attuale" if "Attuale" in g else g.columns[0]
+    g["geometry"] = g.geometry.simplify(15)
+    g = g.to_crs("EPSG:4326")
+    lon, lat = [], []
+    for geom in g.geometry.boundary:
+        for ln in getattr(geom, "geoms", [geom]):
+            xs, ys = ln.xy
+            lon += [round(x, 5) for x in xs] + [None]
+            lat += [round(y, 5) for y in ys] + [None]
+    c = g.geometry.representative_point()
+    return {"lon": lon, "lat": lat, "etichette": [f"Mun. {x}" for x in g[col]],
+            "lon_c": list(c.x), "lat_c": list(c.y)}
+
+
 def crea_app(gpkg_path: Path | None = None) -> Dash:
     """Crea e configura l'applicazione Dash."""
     from dashboard.callbacks import registra_callbacks
@@ -244,6 +265,8 @@ def crea_app(gpkg_path: Path | None = None) -> Dash:
                                                     "lat": nodi.geometry.y, "lon": nodi.geometry.x})
             from src import correzioni
             classifiche["__correzioni__"] = correzioni.percorso(config, _RADICE)
+            classifiche["__municipi__"] = _carica_municipi(
+                _RADICE / config["intersezioni"].get("municipi", "data/raw/municipi/municipi_2013.shp"))
     else:
         df = _carica_dati(gpkg_path)
     if mostra_pss:

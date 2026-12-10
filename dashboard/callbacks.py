@@ -1478,6 +1478,7 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
 
     nodi = dati.pop("__nodi__", pd.DataFrame(columns=["id_int", "nome", "lat", "lon"]))
     p_corr = dati.pop("__correzioni__", None)
+    municipi = dati.pop("__municipi__", None)
 
     def _corr() -> pd.DataFrame:
         return correzioni.leggi(p_corr) if p_corr is not None else pd.DataFrame(columns=correzioni.COLONNE)
@@ -1520,7 +1521,7 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                                        STILE_MAPPA_GRANDE, STILE_MAPPA_PICCOLA)
         if (n or 0) % 2:
             return [], {**STILE_CARD, **STILE_LISTA_ESTESA}, {**STILE_CARD, **STILE_MAPPA_PICCOLA}, "Riduci tabella"
-        nascoste = ["tipo", "EPDO", "EPDO_pedoni", "atteso", "eccesso_EPDO", "eccesso_EPDO_vulnerabile",
+        nascoste = ["municipio", "tipo", "EPDO", "EPDO_pedoni", "atteso", "eccesso_EPDO", "eccesso_EPDO_vulnerabile",
                     "andamento", "intervento"]
         return (nascoste, {**STILE_CARD, **STILE_LISTA_COMPATTA}, {**STILE_CARD, **STILE_MAPPA_GRANDE},
                 "Estendi tabella")
@@ -1535,13 +1536,14 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                 "id": r["id"], "pos": int(r[col]),
                 "sito": nome + (badge if r.get("verifica") == "da controllare" else ""),
                 "tipo": "Incrocio" if r["tipo"] == "intersezione" else f"Tratto {r['lunghezza_m']:.0f} m",
+                "municipio": r.get("municipio") or "",
                 "n_incidenti": int(r["n_incidenti"]), "n_pedoni": int(r["n_pedoni"]),
                 "EPDO": _fmt(r["EPDO"], 0), "EPDO_pedoni": _fmt(r["EPDO_pedoni"], 0),
                 "atteso": _fmt(r["atteso"]), "eccesso_EPDO": _fmt(r["eccesso_EPDO"]),
                 "eccesso_EPDO_vulnerabile": _fmt(r["eccesso_EPDO_vulnerabile"]),
                 "andamento": r.get("andamento") or "", "intervento": r.get("intervento") or "",
             })
-        colonne = [("pos", "Pos."), ("sito", "Sito"), ("tipo", "Tipo"), ("n_incidenti", "Inc."),
+        colonne = [("pos", "Pos."), ("sito", "Sito"), ("municipio", "Mun."), ("tipo", "Tipo"), ("n_incidenti", "Inc."),
                    ("n_pedoni", "Pedoni"), ("EPDO", "EPDO"), ("EPDO_pedoni", "EPDO ped."),
                    ("atteso", "Atteso (EPDO)"), ("eccesso_EPDO", "Ecc. EPDO"),
                    ("eccesso_EPDO_vulnerabile", "Ecc. vuln."), ("andamento", "Andamento dal 2023"),
@@ -1638,6 +1640,7 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
 
             def testo(r):
                 return (f"<b>{int(r[col])}. {r['sito']}</b><br>"
+                        + (f"Municipio {r['municipio']} - " if r.get("municipio") else "")
                         + ("Incrocio" if r["tipo"] == "intersezione" else f"Tratto di strada, {r['lunghezza_m']:.0f} m")
                         + f"<br>{int(r['n_incidenti'])} incidenti ({int(r['n_pedoni'])} con pedoni)"
                         + f"<br>EPDO {r['EPDO']:.0f} | EPDO pedoni {r['EPDO_pedoni']:.0f}"
@@ -1647,6 +1650,15 @@ def _registra_callbacks_classifiche(app: Any, dati: dict[str, tuple[pd.DataFrame
                            if r.get("verifica") == "da controllare" else ""))
 
             fig = go.Figure()
+            # Perimetri dei municipi (sotto a tutto).
+            if municipi:
+                fig.add_trace(_ScatterMap(lon=municipi["lon"], lat=municipi["lat"], mode="lines",
+                                          line=dict(width=1.5, color="#4b5563"), hoverinfo="skip",
+                                          showlegend=False))
+                fig.add_trace(_ScatterMap(lon=municipi["lon_c"], lat=municipi["lat_c"], mode="text",
+                                          text=municipi["etichette"],
+                                          textfont=dict(size=12, color="#4b5563"), hoverinfo="skip",
+                                          showlegend=False))
             # Tratti di strada: linee colorate per la metrica.
             for _, r in d[d["tipo"] == "tratto di strada"].iloc[::-1].iterrows():
                 xy = _coords(r["geometria"])

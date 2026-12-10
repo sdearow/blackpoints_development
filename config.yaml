@@ -469,6 +469,9 @@ intersezioni:
   # Correzioni del singolo incidente fatte dalla dashboard (Classifiche,
   # "Correggi posizioni"); applicate da i02 e t00 (run_pipeline_correzioni).
   correzioni_incidenti: "data/raw/correzioni_incidenti.csv"
+  # Perimetri dei municipi (shapefile, campo Attuale = numero romano):
+  # municipio dei siti in classifica (c01) e perimetri sulla mappa.
+  municipi: "data/raw/municipi/municipi_2013.shp"
   # Interventi realizzati o in corso sugli incroci (step i05: verifica lista).
   interventi: "data/raw/interventi_incroci.csv"
   # Step i05: quanti incroci verificare (per indice di priorita').
